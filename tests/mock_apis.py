@@ -1,0 +1,162 @@
+"""Mock Proxmox VE + UniFi Network APIs (response shapes from the public API docs) for local testing.
+
+POST /mock/<action> mutates state so tests can trigger events.
+Run standalone (python tests/mock_apis.py) to point a dev instance at it, or call start() from a test.
+"""
+import copy
+import json
+import re
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+TOKEN = 'PVEAPIToken=don-watcher@pve!monitor=11111111-2222-3333-4444-555555555555'
+KEY = 'test-unifi-key'
+GiB = 1024 ** 3
+
+INITIAL = {
+    'guests': {
+        101: dict(type='lxc', name='adguard', status='running', cpu=0.02, maxcpu=1, mem=180e6, maxmem=512e6,
+                  disk=1.1 * GiB, maxdisk=4 * GiB, uptime=86400 * 3, netin=1e9, netout=2e9, onboot=1),
+        102: dict(type='lxc', name='don-watcher', status='running', cpu=0.01, maxcpu=1, mem=60e6, maxmem=256e6,
+                  disk=0.5 * GiB, maxdisk=2 * GiB, uptime=3600, netin=1e8, netout=1e8, onboot=1),
+        103: dict(type='lxc', name='minecraft', status='running', cpu=0.35, maxcpu=4, mem=3.1e9, maxmem=4e9,
+                  disk=9 * GiB, maxdisk=16 * GiB, uptime=7200, netin=5e9, netout=9e9, onboot=1),
+        104: dict(type='lxc', name='test-box', status='stopped', cpu=0, maxcpu=1, mem=0, maxmem=512e6,
+                  disk=0.3 * GiB, maxdisk=8 * GiB, uptime=0, netin=0, netout=0, onboot=0),
+        200: dict(type='qemu', name='homeassistant', status='running', cpu=0.08, maxcpu=2, mem=1.6e9, maxmem=4e9,
+                  disk=0, maxdisk=32 * GiB, uptime=86400 * 9, netin=3e9, netout=1e9, onboot=1, agent=True),
+        201: dict(type='qemu', name='windows', status='running', cpu=0.12, maxcpu=4, mem=6e9, maxmem=8e9,
+                  disk=0, maxdisk=64 * GiB, uptime=5000, netin=1e9, netout=1e9, onboot=0, agent=False),
+        9000: dict(type='qemu', name='debian-template', status='stopped', template=1, maxcpu=2, maxmem=2e9,
+                   disk=0, maxdisk=10 * GiB, onboot=0),
+    },
+    'node_uptime': 86400 * 20,
+    'storage': {'local': (12 * GiB, 94 * GiB), 'local-lvm': (120 * GiB, 350 * GiB), 'nas-backup': (1.6e12, 2e12)},
+    'tasks': [],
+    'clients': [
+        dict(mac='aa:bb:cc:00:00:01', name='Phone', ip='192.168.1.20', type='WIRELESS', net='Default', ssid='Home', oui='Apple, Inc.', host='iPhone'),
+        dict(mac='aa:bb:cc:00:00:02', name='NAS', ip='192.168.1.10', type='WIRED', net='Default', oui='Synology', host='nas'),
+        dict(mac='aa:bb:cc:00:00:03', name='', ip='192.168.30.15', type='WIRELESS', net='IoT', ssid='Home-IoT', oui='Espressif Inc.', host='esp-plug-1'),
+        dict(mac='aa:bb:cc:00:00:04', name='Living room TV', ip='192.168.30.16', type='WIRED', net='IoT', oui='LG Electronics', host='lgwebos'),
+    ],
+    'devices': [
+        dict(id='d1', name='Gateway', model='UCG-Ultra', macAddress='f4:e2:00:00:00:01', ipAddress='192.168.1.1', state='ONLINE'),
+        dict(id='d2', name='Office AP', model='U7-Pro', macAddress='f4:e2:00:00:00:02', ipAddress='192.168.1.2', state='ONLINE'),
+    ],
+}
+S = copy.deepcopy(INITIAL)
+
+
+def resources():
+    out = [dict(id='node/pve', type='node', node='pve', status='online', cpu=0.11, maxcpu=8, mem=12e9, maxmem=32e9,
+                disk=20 * GiB, maxdisk=94 * GiB, uptime=S['node_uptime'])]
+    for vmid, g in S['guests'].items():
+        r = dict(id=f"{g['type']}/{vmid}", vmid=vmid, node='pve', **{k: v for k, v in g.items() if k not in ('onboot', 'agent')})
+        out.append(r)
+    for name, (used, total) in S['storage'].items():
+        out.append(dict(id=f'storage/pve/{name}', type='storage', storage=name, node='pve', status='available',
+                        disk=used, maxdisk=total, plugintype='dir', shared=0))
+    return out
+
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def send(self, obj, code=200):
+        data = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers.get('Content-Length') or 0)) or b'{}')
+        action = self.path.rsplit('/', 1)[-1]
+        if action == 'guest':
+            S['guests'][body['vmid']].update(body['set'])
+        elif action == 'node':
+            S['node_uptime'] = body['uptime']
+        elif action == 'storage':
+            S['storage'][body['name']] = tuple(body['value'])
+        elif action == 'task':
+            S['tasks'].insert(0, dict(upid=f"UPID:pve:{time.time()}", type='vzdump', id=str(body.get('id', '')),
+                                      node='pve', starttime=time.time() - 60, endtime=time.time(), status=body['status']))
+        elif action == 'client_add':
+            S['clients'].append(body)
+        elif action == 'client_update':
+            next(c for c in S['clients'] if c['mac'] == body['mac']).update(body['set'])
+        elif action == 'client_remove':
+            S['clients'] = [c for c in S['clients'] if c['mac'] != body['mac']]
+        elif action == 'device':
+            next(d for d in S['devices'] if d['id'] == body['id'])['state'] = body['state']
+        elif action == 'reset':
+            S.clear()
+            S.update(copy.deepcopy(INITIAL))
+        self.send({'ok': True})
+
+    def do_GET(self):
+        p = self.path.split('?')[0]
+        if p.startswith('/api2/json'):
+            if self.headers.get('Authorization') != TOKEN:
+                return self.send({'data': None}, 401)
+            p = p[len('/api2/json'):]
+            if p == '/version':
+                return self.send({'data': {'version': '9.1.2', 'release': '9.1'}})
+            if p == '/cluster/resources':
+                return self.send({'data': resources()})
+            if p == '/cluster/tasks':
+                return self.send({'data': S['tasks']})
+            if p == '/nodes/pve/status':
+                return self.send({'data': {'cpu': 0.11, 'loadavg': ['0.52', '0.61', '0.70'], 'uptime': S['node_uptime'],
+                                           'memory': {'used': 12.5e9, 'total': 32e9, 'free': 19.5e9},
+                                           'rootfs': {'used': 21 * GiB, 'total': 94 * GiB},
+                                           'pveversion': 'pve-manager/9.1.2/abc', 'kversion': 'Linux 6.14.8-2-pve',
+                                           'cpuinfo': {'model': 'Intel(R) Core(TM) i5-12500T', 'cpus': 8}}})
+            m = re.fullmatch(r'/nodes/pve/(lxc|qemu)/(\d+)/config', p)
+            if m:
+                return self.send({'data': {'onboot': S['guests'][int(m[2])].get('onboot', 0)}})
+            m = re.fullmatch(r'/nodes/pve/qemu/(\d+)/agent/get-fsinfo', p)
+            if m:
+                if not S['guests'][int(m[1])].get('agent'):
+                    return self.send({'data': None, 'message': 'QEMU guest agent is not running'}, 500)
+                return self.send({'data': {'result': [
+                    {'name': 'sda1', 'mountpoint': '/', 'type': 'ext4', 'total-bytes': 31 * GiB, 'used-bytes': 11 * GiB},
+                    {'name': 'sda15', 'mountpoint': '/boot/efi', 'type': 'vfat', 'total-bytes': 0.1 * GiB, 'used-bytes': 0.01 * GiB},
+                    {'name': 'loop0', 'mountpoint': '/snap/core', 'type': 'squashfs', 'total-bytes': 1 * GiB, 'used-bytes': 1 * GiB},
+                ]}})
+            return self.send({'data': None}, 404)
+
+        if self.headers.get('X-API-KEY') != KEY:
+            return self.send({'error': 'unauthorized'}, 401)
+        base = '/proxy/network/integration/v1'
+        if p == base + '/sites':
+            return self.send({'offset': 0, 'limit': 200, 'count': 1, 'totalCount': 1,
+                              'data': [{'id': 'site-uuid-1', 'internalReference': 'default', 'name': 'Default'}]})
+        if p == base + '/sites/site-uuid-1/clients':
+            data = [{'type': c['type'], 'id': 'id-' + c['mac'], 'name': c['name'], 'connectedAt': '2026-11-02T09:00:00Z',
+                     'ipAddress': c['ip'], 'macAddress': c['mac'], 'uplinkDeviceId': 'd2' if c['type'] == 'WIRELESS' else 'd1',
+                     'access': {'type': 'DEFAULT'}} for c in S['clients']]
+            return self.send({'offset': 0, 'limit': 200, 'count': len(data), 'totalCount': len(data), 'data': data})
+        if p == base + '/sites/site-uuid-1/devices':
+            return self.send({'offset': 0, 'limit': 200, 'count': len(S['devices']), 'totalCount': len(S['devices']), 'data': S['devices']})
+        if p == '/proxy/network/api/s/default/stat/sta':
+            return self.send({'meta': {'rc': 'ok'}, 'data': [
+                {'mac': c['mac'], 'hostname': c.get('host', ''), 'oui': c.get('oui', ''), 'network': c.get('net', ''),
+                 'essid': c.get('ssid', ''), 'is_wired': c['type'] == 'WIRED', 'ip': c['ip']} for c in S['clients']]})
+        return self.send({'error': 'not found'}, 404)
+
+
+def start(port=0):
+    """Serve in a background thread with fresh state; returns the base URL. port=0 picks a free port."""
+    S.clear()
+    S.update(copy.deepcopy(INITIAL))
+    srv = ThreadingHTTPServer(('127.0.0.1', port), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return f'http://127.0.0.1:{srv.server_address[1]}'
+
+
+if __name__ == '__main__':
+    ThreadingHTTPServer(('127.0.0.1', 8091), H).serve_forever()

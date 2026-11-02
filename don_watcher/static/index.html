@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>don-watcher</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/app.js" defer></script>
+<script src="/static/integrations.js" defer></script>
+</head>
+<body>
+
+<div id="login" class="login" hidden>
+  <form class="card login-card" id="login-form">
+    <div class="brand"><span class="logo"></span><span class="login-title">don-watcher</span></div>
+    <label>Admin password
+      <input type="password" name="password" autocomplete="current-password" required>
+    </label>
+    <p class="error" id="login-error"></p>
+    <button class="btn primary" type="submit">Sign in</button>
+  </form>
+</div>
+
+<div id="app" hidden>
+  <header class="topbar">
+    <div class="brand"><span class="logo"></span><span id="brand-title">don-watcher</span></div>
+    <nav class="tabs" id="tabs">
+      <button data-view="monitors">Monitors</button>
+      <button data-view="proxmox">Proxmox</button>
+      <button data-view="network">Network</button>
+      <button data-view="incidents">Incidents</button>
+      <button data-view="notifiers">Notifications</button>
+      <button data-view="settings">Settings</button>
+    </nav>
+    <div class="topbar-right">
+      <a href="/status" target="_blank" rel="noopener" class="btn ghost">Status page ↗</a>
+      <button class="btn ghost" id="logout">Sign out</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="view-monitors" class="view">
+      <div class="tiles" id="tiles"></div>
+      <div class="toolbar">
+        <input type="search" id="search" placeholder="Filter monitors…" aria-label="Filter monitors">
+        <button class="btn primary" id="add-monitor">+ New monitor</button>
+      </div>
+      <div class="monitor-list" id="monitor-list"></div>
+    </section>
+
+    <section id="view-proxmox" class="view" hidden></section>
+    <section id="view-network" class="view" hidden></section>
+
+    <section id="view-incidents" class="view" hidden>
+      <h2>Incidents</h2>
+      <div class="card"><table class="table" id="incident-table"></table></div>
+    </section>
+
+    <section id="view-notifiers" class="view" hidden>
+      <div class="toolbar">
+        <h2>Notification channels</h2>
+        <button class="btn primary" id="add-notifier">+ Add channel</button>
+      </div>
+      <p class="muted">Every enabled channel is alerted when a monitor (with notifications on) goes down, comes back up, or has a TLS certificate within 14 days of expiry.</p>
+      <div class="stack" id="notifier-list"></div>
+    </section>
+
+    <section id="view-settings" class="view" hidden>
+      <h2>Settings</h2>
+      <form class="card form" id="settings-form">
+        <h3>General</h3>
+        <label>Title (dashboard and public status page)
+          <input name="title" maxlength="80" required>
+        </label>
+        <button class="btn primary" type="submit">Save</button>
+      </form>
+      <form class="card form" id="password-form">
+        <h3>Change admin password</h3>
+        <label>Current password<input type="password" name="current" autocomplete="current-password" required></label>
+        <label>New password<input type="password" name="new" autocomplete="new-password" minlength="8" required></label>
+        <label>Repeat new password<input type="password" name="repeat" autocomplete="new-password" minlength="8" required></label>
+        <p class="error" id="password-error"></p>
+        <button class="btn primary" type="submit">Change password</button>
+      </form>
+      <p class="muted" id="version"></p>
+    </section>
+  </main>
+</div>
+
+<dialog id="modal"><form id="modal-form" class="modal-body" novalidate></form></dialog>
+<dialog id="detail" class="wide"><div id="detail-body" class="modal-body"></div></dialog>
+<dialog id="pve-detail" class="wide"><div id="pve-body" class="modal-body"></div></dialog>
+<div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

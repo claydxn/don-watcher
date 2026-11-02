@@ -1,0 +1,19 @@
+[Unit]
+Description=don-watcher uptime monitor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=don-watcher
+Group=don-watcher
+WorkingDirectory=/opt/don-watcher
+Environment=DON_WATCHER_DATA=/var/lib/don-watcher
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=-/etc/don-watcher.env
+ExecStart=/usr/bin/python3 -m don_watcher serve
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

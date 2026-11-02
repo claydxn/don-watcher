@@ -1,0 +1,38 @@
+.status-wrap { max-width: 860px; margin: 0 auto; padding: 40px 16px 24px; }
+.status-header { display: flex; justify-content: center; margin-bottom: 28px; }
+.status-header .brand { font-size: 22px; }
+.status-header .logo.down, .status-header .logo.down::after { background: var(--down); border-color: var(--down); }
+
+.banner {
+  display: flex; align-items: center; gap: 12px; padding: 18px 22px; border-radius: var(--radius);
+  font-size: 17px; font-weight: 650; margin-bottom: 28px; color: #fff; background: var(--up);
+}
+.banner.down { background: var(--down); }
+.banner.partial { background: var(--warn); }
+.banner.none { background: var(--surface); color: var(--muted); border: 1px solid var(--border); }
+
+.group { margin-bottom: 24px; }
+.group h2 { font-size: 14px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin: 0 0 10px; }
+.group .card { padding: 4px 20px; }
+.svc { padding: 16px 0; border-bottom: 1px solid var(--border); }
+.svc:last-child { border-bottom: 0; }
+.svc-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.svc-head .name { font-weight: 600; }
+.svc-head .uptime { margin-left: auto; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.days { display: flex; gap: 2px; height: 30px; }
+.day { flex: 1; border-radius: 2px; background: var(--empty); }
+.day.ok { background: var(--up); }
+.day.warn { background: var(--warn); }
+.day.bad { background: var(--down); }
+.day:hover { filter: brightness(1.25); }
+.days-legend { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); margin-top: 4px; }
+
+#incidents h2 { font-size: 14px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin: 8px 0 10px; }
+#incidents .card { padding: 4px 20px; }
+.inc { padding: 12px 0; border-bottom: 1px solid var(--border); display: flex; gap: 12px; flex-wrap: wrap; }
+.inc:last-child { border-bottom: 0; }
+.status-footer { text-align: center; font-size: 12.5px; margin-top: 32px; }
+
+@media (max-width: 600px) {
+  .days .day:nth-child(-n+60) { display: none; }
+}
