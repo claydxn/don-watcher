@@ -342,3 +342,15 @@ dialog::backdrop { background: rgba(5, 8, 12, .6); backdrop-filter: blur(2px); }
   .unknown-row { flex-wrap: wrap; }
   .net-toolbar input[type=search] { max-width: none; }
 }
+
+/* Physical disks */
+.text-bad { color: var(--down); }
+.text-warn { color: var(--warn); }
+.table.disks td { vertical-align: top; }
+.table.smart td, .table.smart th { padding-top: 6px; padding-bottom: 6px; font-size: 12.5px; }
+.row-bad td { color: var(--down); }
+.row-warn td { color: var(--warn); }
+.smart-text { white-space: pre-wrap; font-size: 12px; background: var(--surface-2); padding: 10px 12px; border-radius: 8px; overflow-x: auto; }
+details summary { cursor: pointer; margin: 10px 0 6px; }
+.wrap-any { overflow-wrap: anywhere; }
+.table.events td { overflow-wrap: anywhere; }

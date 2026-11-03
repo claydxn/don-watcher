@@ -2,14 +2,15 @@
 import json
 import time
 
-from . import checks, integrations
+from . import checks, integrations, proxmox_disks
 from .integrations import IntegrationError, resolve_alerts
 from .web import ApiError, as_int, flag, route
 
 TYPES = r'(proxmox|unifi)'
 RID = r'((?:node|lxc|qemu|storage)/[\w./-]+)'
+DISK = r'(disk/[\w.-]+/[\w.-]+)'
 MAC = r'([0-9a-f]{2}(?::[0-9a-f]{2}){5})'
-DATA_TABLES = {'proxmox': ('pve_resources', 'pve_metrics'), 'unifi': ('unifi_clients', 'unifi_devices')}
+DATA_TABLES = {'proxmox': ('pve_resources', 'pve_metrics', 'pve_disks'), 'unifi': ('unifi_clients', 'unifi_devices')}
 STATE_SETTINGS = {'proxmox': ('pve_last_task',), 'unifi': ('unifi_baselined',)}
 
 
@@ -85,7 +86,10 @@ def pve_row(r):
 @route('GET', r'/api/proxmox')
 def api_proxmox(req):
     rows = [pve_row(r) for r in req.db.all('SELECT * FROM pve_resources ORDER BY kind, vmid, name COLLATE NOCASE')]
-    return {'integration': info(req, 'proxmox'), 'resources': rows, 'now': time.time(),
+    disks = [proxmox_disks.load(r) for r in req.db.all('SELECT * FROM pve_disks ORDER BY node, devpath')]
+    for d in disks:
+        del d['smart']   # the full SMART report is only sent with the disk's detail
+    return {'integration': info(req, 'proxmox'), 'resources': rows, 'disks': disks, 'now': time.time(),
             **alert_feed(req.db, 'proxmox')}
 
 
@@ -119,6 +123,31 @@ def api_proxmox_resource_settings(req, rid):
                (muted, limit('cpu_th'), limit('mem_th'), limit('disk_th'), rid))
     if muted:
         resolve_alerts(req.db, 'proxmox', rid + ':')
+
+
+@route('GET', rf'/api/proxmox/disks/{DISK}')
+def api_proxmox_disk(req, rid):
+    row = req.db.one('SELECT * FROM pve_disks WHERE rid=?', (rid,))
+    if not row:
+        raise ApiError(404, 'Not found')
+    alerts = req.db.all("SELECT * FROM alerts WHERE source='proxmox' AND substr(key, 1, ?) = ? "
+                        'ORDER BY started DESC LIMIT 20', (len(rid) + 1, rid + ':'))
+    return {'disk': proxmox_disks.load(row), 'alerts': alerts}
+
+
+@route('PUT', rf'/api/proxmox/disks/{DISK}')
+def api_proxmox_disk_settings(req, rid):
+    if not req.db.one('SELECT 1 FROM pve_disks WHERE rid=?', (rid,)):
+        raise ApiError(404, 'Not found')
+    muted = flag(req.body.get('muted'))
+    req.db.run('UPDATE pve_disks SET muted=? WHERE rid=?', (muted, rid))
+    if muted:
+        resolve_alerts(req.db, 'proxmox', rid + ':')
+
+
+@route('DELETE', rf'/api/proxmox/disks/{DISK}')
+def api_proxmox_disk_forget(req, rid):
+    proxmox_disks.forget(req.db, rid)
 
 
 # -- UniFi ----------------------------------------------------------------

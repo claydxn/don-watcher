@@ -9,10 +9,29 @@ import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs
 
 TOKEN = 'PVEAPIToken=don-watcher@pve!monitor=11111111-2222-3333-4444-555555555555'
 KEY = 'test-unifi-key'
 GiB = 1024 ** 3
+
+NVME_TEXT = """SMART/Health Information (NVMe Log 0x02)
+Critical Warning:                   0x00
+Temperature:                        41 Celsius
+Available Spare:                    100%
+Available Spare Threshold:          10%
+Percentage Used:                    2%
+Data Units Read:                    12,345,678 [6.32 TB]
+Data Units Written:                 9,876,543 [5.05 TB]
+Host Read Commands:                 123,456,789
+Host Write Commands:                98,765,432
+Controller Busy Time:               321
+Power Cycles:                       42
+Power On Hours:                     6,120
+Unsafe Shutdowns:                   7
+Media and Data Integrity Errors:    0
+Error Information Log Entries:      0
+"""
 
 INITIAL = {
     'guests': {
@@ -34,6 +53,32 @@ INITIAL = {
     'node_uptime': 86400 * 20,
     'storage': {'local': (12 * GiB, 94 * GiB), 'local-lvm': (120 * GiB, 350 * GiB), 'nas-backup': (1.6e12, 2e12)},
     'tasks': [],
+    'disks': {
+        '/dev/sda': dict(model='WDC_WD40EFRX-68N32N0', serial='WD-WCC7K1234567', size=4000787030016, type='hdd',
+                         rpm=5400, used='ZFS', vendor='ATA     ', wearout='N/A', health='PASSED', wwn='0x50014ee2b1234567',
+                         by_id_link='/dev/disk/by-id/ata-WDC_WD40EFRX-68N32N0_WD-WCC7K1234567', gpt=1,
+                         smart=dict(type='ata', health='PASSED', attributes=[
+                             dict(id='  1', name='Raw_Read_Error_Rate', flags='POSR-K', value=200, worst=200, threshold=51, fail='-', raw='0', normalized=200),
+                             dict(id='  5', name='Reallocated_Sector_Ct', flags='PO--CK', value=200, worst=200, threshold=140, fail='-', raw='0', normalized=200),
+                             dict(id='  9', name='Power_On_Hours', flags='-O--CK', value=58, worst=58, threshold=0, fail='-', raw='31234', normalized=58),
+                             dict(id='194', name='Temperature_Celsius', flags='-O---K', value=116, worst=104, threshold=0, fail='-', raw='34 (Min/Max 18/46)', normalized=116),
+                             dict(id='197', name='Current_Pending_Sector', flags='-O--CK', value=200, worst=200, threshold=0, fail='-', raw='0', normalized=200),
+                             dict(id='198', name='Offline_Uncorrectable', flags='----CK', value=100, worst=253, threshold=0, fail='-', raw='0', normalized=100),
+                             dict(id='199', name='UDMA_CRC_Error_Count', flags='-O--CK', value=200, worst=200, threshold=0, fail='-', raw='0', normalized=200),
+                         ])),
+        '/dev/sdb': dict(model='Samsung_SSD_870_EVO_1TB', serial='S6PTNM0R123456', size=1000204886016, type='ssd',
+                         rpm=0, used='LVM', vendor='ATA     ', wearout=97, health='PASSED', wwn='0x5002538f12345678', gpt=1,
+                         smart=dict(type='ata', health='PASSED', attributes=[
+                             dict(id='  5', name='Reallocated_Sector_Ct', flags='PO--CK', value=100, worst=100, threshold=10, fail='-', raw='0', normalized=100),
+                             dict(id='  9', name='Power_On_Hours', flags='-O--CK', value=98, worst=98, threshold=0, fail='-', raw='8012', normalized=98),
+                             dict(id='177', name='Wear_Leveling_Count', flags='PO--C-', value=97, worst=97, threshold=0, fail='-', raw='12', normalized=97),
+                             dict(id='190', name='Airflow_Temperature_Cel', flags='-O--CK', value=69, worst=52, threshold=0, fail='-', raw='31', normalized=69),
+                             dict(id='199', name='CRC_Error_Count', flags='-OSRCK', value=100, worst=100, threshold=0, fail='-', raw='0', normalized=100),
+                         ])),
+        '/dev/nvme0n1': dict(model='Samsung SSD 980 PRO 1TB', serial='S5GXNF0R654321', size=1000204886016, type='nvme',
+                             used='ZFS', vendor='', wearout=98, health='PASSED', wwn='eui.002538b111111111', gpt=1,
+                             smart=dict(type='text', health='PASSED', text=NVME_TEXT)),
+    },
     'clients': [
         dict(mac='aa:bb:cc:00:00:01', name='Phone', ip='192.168.1.20', type='WIRELESS', net='Default', ssid='Home', oui='Apple, Inc.', host='iPhone'),
         dict(mac='aa:bb:cc:00:00:02', name='NAS', ip='192.168.1.10', type='WIRED', net='Default', oui='Synology', host='nas'),
@@ -92,6 +137,16 @@ class H(BaseHTTPRequestHandler):
             S['clients'] = [c for c in S['clients'] if c['mac'] != body['mac']]
         elif action == 'device':
             next(d for d in S['devices'] if d['id'] == body['id'])['state'] = body['state']
+        elif action == 'disk':
+            d = S['disks'][body['dev']]
+            d.update(body.get('set', {}))
+            d['smart']['health'] = d['health']
+            for aid, raw in body.get('raw', {}).items():
+                next(a for a in d['smart']['attributes'] if int(a['id']) == int(aid))['raw'] = str(raw)
+            for key, value in body.get('text', {}).items():
+                d['smart']['text'] = re.sub(rf'^{re.escape(key)}:.*$', f'{key}: {value}', d['smart']['text'], flags=re.M)
+        elif action == 'disk_remove':
+            S['disks'].pop(body['dev'])
         elif action == 'reset':
             S.clear()
             S.update(copy.deepcopy(INITIAL))
@@ -115,6 +170,14 @@ class H(BaseHTTPRequestHandler):
                                            'rootfs': {'used': 21 * GiB, 'total': 94 * GiB},
                                            'pveversion': 'pve-manager/9.1.2/abc', 'kversion': 'Linux 6.14.8-2-pve',
                                            'cpuinfo': {'model': 'Intel(R) Core(TM) i5-12500T', 'cpus': 8}}})
+            if p == '/nodes/pve/disks/list':
+                return self.send({'data': [dict(devpath=dev, **{k: v for k, v in d.items() if k != 'smart'})
+                                           for dev, d in S['disks'].items()]})
+            if p == '/nodes/pve/disks/smart':
+                dev = parse_qs(self.path.partition('?')[2]).get('disk', [''])[0]
+                if dev not in S['disks']:
+                    return self.send({'data': None, 'message': f'no such disk {dev}'}, 500)
+                return self.send({'data': S['disks'][dev]['smart']})
             m = re.fullmatch(r'/nodes/pve/(lxc|qemu)/(\d+)/config', p)
             if m:
                 return self.send({'data': {'onboot': S['guests'][int(m[2])].get('onboot', 0)}})

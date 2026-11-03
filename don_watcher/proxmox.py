@@ -3,6 +3,7 @@ import json
 import time
 from urllib.parse import quote
 
+from . import proxmox_disks
 from .integrations import IntegrationError, http_json, resolve_alerts
 from .notify import fmt_duration
 
@@ -10,12 +11,14 @@ LABEL = 'Proxmox'
 DEFAULTS = {
     'url': '', 'token_id': '', 'secret': '', 'verify_tls': False, 'interval': 60,
     'cpu': 90, 'cpu_minutes': 5, 'mem': 90, 'disk': 90, 'storage': 85,
-    'alert_stopped': 'any', 'alert_backups': True, 'notify': True,
+    'alert_stopped': 'any', 'alert_backups': True,
+    'disks': True, 'disk_interval': 15, 'disk_temp': 60, 'disk_life': 10, 'notify': True,
 }
 SECRETS = ('secret',)
 REQUIRED = ('url', 'token_id', 'secret')
 RANGES = {'interval': (15, 3600), 'cpu': (1, 100), 'cpu_minutes': (0, 120), 'mem': (1, 100),
-          'disk': (1, 100), 'storage': (1, 100)}
+          'disk': (1, 100), 'storage': (1, 100), 'disk_interval': (5, 1440), 'disk_temp': (30, 90),
+          'disk_life': (0, 99)}
 CHOICES = {'alert_stopped': ('any', 'onboot', 'off')}
 
 CONFIG_REFRESH = 600      # re-read guest configs (start-at-boot flag) every 10 minutes
@@ -176,7 +179,12 @@ def poll(ctx):
         evaluate(ctx, row, old, now)
     if cfg['alert_backups']:
         check_backups(ctx, c, now)
-    return {'version': st.get('version')}
+    # SMART reads are slow and can wake idle drives, so disks are polled on their own, longer interval.
+    if cfg['disks'] and now - st.get('disks_at', 0) >= cfg['disk_interval'] * 60:
+        st['disks_at'] = now
+        online = [r['node'] for r in rows if r['kind'] == 'node' and r['status'] == 'online']
+        st['disk_error'] = proxmox_disks.poll(ctx, c, online, now)
+    return {'version': st.get('version'), 'disk_error': st.get('disk_error') if cfg['disks'] else None}
 
 
 def evaluate(ctx, row, old, now):

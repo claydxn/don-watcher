@@ -7,7 +7,7 @@ A small self-hosted uptime monitor - think UptimeRobot, running in a 256 MB LXC 
 - **Public status page** at `/status` with 90-day uptime bars - only monitors you mark *public* appear, and targets are never shown
 - **Alerts:** Discord, Slack, Telegram, ntfy, Gotify, email (SMTP) and generic JSON webhooks, on down / recovery / certificate expiring within 14 days
 - **Retries:** a monitor must fail `retries + 1` checks in a row (re-tried every 20 s) before it is marked down, which stops flapping alerts
-- **Proxmox integration:** node, container, VM and storage health with CPU / memory / disk charts. Alerts when a guest stops or restarts, usage crosses a threshold (adjustable per guest), a storage pool fills up, or a backup job fails
+- **Proxmox integration:** node, container, VM and storage health with CPU / memory / disk charts, plus the SMART health of every physical disk. Alerts when a guest stops or restarts, usage crosses a threshold (adjustable per guest), a storage pool fills up, a backup job fails, or a disk reports errors, runs hot, wears out or disappears
 - **UniFi integration:** alerts when an unknown device joins, several join at once, a known device turns up on the wrong network/VLAN, a watched device drops off, a device is active at an hour it never normally is, or a gateway / switch / AP goes offline
 - **No dependencies:** Python 3.9+ standard library and SQLite. Nothing to `pip install`.
 
@@ -86,6 +86,24 @@ The **Proxmox** tab shows the node, every container and VM, and storage pools, w
 - **Permissions:** the token is read-only (`PVEAuditor`). don-watcher can't start, stop or change anything.
 - **VM disk usage:** Proxmox can only see inside a VM's disk through the QEMU guest agent. Install `qemu-guest-agent` in the VM and enable *QEMU Guest Agent* in its Options. On Proxmox VE 9 the token script also grants the read-only `VM.GuestAgent.Audit` privilege for this. Container disk usage always works.
 - **Default alerts:** CPU above 90% for 5 minutes, memory above 90%, disk above 90%, storage pool above 85%. You also get alerts when a running guest stops, when a guest or node restarts unexpectedly, and when a backup job fails or finishes with warnings. Change the thresholds globally under Settings in the tab, or per guest by clicking it. You can also mute a guest there.
+
+### Physical disks
+
+The **Physical disks** table on the Proxmox tab lists every drive in the node: its SMART health, temperature, SSD life left and any error counts. Click a disk to see everything else: power-on hours, serial, WWN, the full SMART attribute table (or the NVMe health log), and its alert history.
+
+- **No extra setup:** the read-only `PVEAuditor` token can already read the disk list and SMART data.
+- **Error counts shown on the main table:**
+  - SATA/SAS: reallocated, pending and offline-uncorrectable sectors, reported uncorrectable errors, and interface CRC errors. CRC errors usually mean a bad cable rather than a bad disk.
+  - NVMe: media errors, a critical warning, and available spare at or below its threshold.
+  - Any SMART attribute the disk itself marks as failing.
+- **Alerts:**
+  - **SMART health check FAILED:** a down alert.
+  - **Any error count above 0:** a warning. You're notified again whenever a count keeps climbing.
+  - **Too hot:** 60°C by default.
+  - **SSD rated life left at or below a threshold:** 10% by default.
+  - **A disk disappears from the node:** if you removed it on purpose, open it and click *Forget this disk*.
+- **Polling:** SMART data is read every 15 minutes, separately from the rest of Proxmox. Change it under Settings on the Proxmox tab. If your HDDs spin down when idle, a longer interval is kinder to them, since reading SMART can wake a sleeping disk.
+- **Disks without SMART:** some USB enclosures and hardware RAID controllers hide SMART, and those disks show as *No SMART*.
 
 ## UniFi integration
 

@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
 import mock_apis  # noqa: E402
-from don_watcher import proxmox, unifi  # noqa: E402
+from don_watcher import proxmox, proxmox_disks, unifi  # noqa: E402
 from don_watcher.db import DB  # noqa: E402
 from don_watcher.integrations import Alerter, IntegrationError, clean_config  # noqa: E402
 
@@ -97,6 +97,56 @@ check('stopped non-onboot guest never alerted', not any('lxc/104' in k for k in 
 m = db.one("SELECT COUNT(*) n, MAX(netin) rate FROM pve_metrics WHERE rid='lxc/103'")
 check('metrics recorded every poll for a running guest, with network rate', m['n'] == 4 and m['rate'] == 0)
 check('stopped polls record no metrics', db.one("SELECT COUNT(*) n FROM pve_metrics WHERE rid='lxc/101'")['n'] == 2)
+
+# ---------------- Proxmox disks ----------------
+HDD, SSD, NVME = 'disk/pve/WD-WCC7K1234567', 'disk/pve/S6PTNM0R123456', 'disk/pve/S5GXNF0R654321'
+disks = {r['rid']: proxmox_disks.load(r) for r in db.all('SELECT * FROM pve_disks')}
+check('3 disks stored on the first poll', set(disks) == {HDD, SSD, NVME})
+check('HDD temperature and power-on hours from attributes', disks[HDD]['temp'] == 34 and disks[HDD]['hours'] == 31234)
+check('SSD temperature falls back to attribute 190', disks[SSD]['temp'] == 31)
+check('NVMe temperature, hours and media errors from text', disks[NVME]['temp'] == 41
+      and disks[NVME]['hours'] == 6120 and disks[NVME]['counters'] == {'Media errors': 0})
+check('SSD life left and HDD has none', disks[NVME]['wearout'] == 98 and disks[HDD]['wearout'] is None)
+check('healthy disks: no issues, no alerts', not any(d['issues'] for d in disks.values())
+      and not any(k.startswith('disk/') for k in active('proxmox')))
+
+
+def disk_poll():
+    pctx.state['disks_at'] = 0   # disks normally poll every 15 minutes
+    proxmox.poll(pctx)
+
+
+t2 = time.time()
+mock('disk', dev='/dev/sda', raw={197: 8, 199: 3})
+disk_poll()
+check('pending sectors raise a SMART error alert', f'{HDD}:smart' in active('proxmox'))
+body = db.one('SELECT body FROM alerts WHERE key=? AND ended IS NULL', (f'{HDD}:smart',))['body']
+check('alert lists the counters, with the cable hint', 'Pending sectors: 8' in body and 'cable' in body)
+check('no follow-up event for the first error', not any('count went up' in e for e in events('proxmox', t2)))
+mock('disk', dev='/dev/sda', raw={197: 24})
+disk_poll()
+check('a rising count sends a follow-up event', any('Pending sectors: 8 → 24' in r['body'] for r in db.all(
+    "SELECT body FROM alerts WHERE key LIKE ? AND started >= ?", (f'{HDD}:rise:%', t2))))
+mock('disk', dev='/dev/sda', set={'health': 'FAILED'})
+disk_poll()
+check('FAILED health raises a down alert', f'{HDD}:health' in active('proxmox'))
+mock('disk', dev='/dev/nvme0n1', text={'Critical Warning': '0x04', 'Temperature': '72 Celsius'})
+mock('disk', dev='/dev/sdb', set={'wearout': 8})
+disk_poll()
+a = active('proxmox')
+check('NVMe critical warning counts as an error', f'{NVME}:smart' in a)
+check('hot disk alert', f'{NVME}:temp' in a)
+check('low SSD life alert', f'{SSD}:wear' in a)
+mock('disk_remove', dev='/dev/sdb')
+disk_poll()
+check('removed disk raises a missing alert', f'{SSD}:missing' in active('proxmox'))
+check('missing disk is kept, marked offline', db.one('SELECT online FROM pve_disks WHERE rid=?', (SSD,))['online'] == 0)
+proxmox_disks.forget(db, SSD)
+check('forgetting a disk clears its alerts', not any(k.startswith(SSD) for k in active('proxmox')))
+mock('disk', dev='/dev/sda', set={'health': 'PASSED'}, raw={197: 0, 199: 0})
+mock('disk', dev='/dev/nvme0n1', text={'Critical Warning': '0x00', 'Temperature': '40 Celsius'})
+disk_poll()
+check('recoveries clear the disk alerts', not any(k.startswith('disk/') for k in active('proxmox')))
 
 # ---------------- UniFi ----------------
 ucfg = clean_config(unifi, {'url': MOCK, 'api_key': 'test-unifi-key', 'burst': 2}, {})

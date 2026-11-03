@@ -137,6 +137,29 @@ CREATE TABLE IF NOT EXISTS pve_metrics (
 );
 CREATE INDEX IF NOT EXISTS pve_metrics_rid_ts ON pve_metrics(rid, ts);
 CREATE INDEX IF NOT EXISTS pve_metrics_ts ON pve_metrics(ts);
+CREATE TABLE IF NOT EXISTS pve_disks (
+    rid        TEXT PRIMARY KEY,        -- disk/<node>/<serial>
+    node       TEXT NOT NULL,
+    devpath    TEXT,
+    model      TEXT,
+    serial     TEXT,
+    vendor     TEXT,
+    type       TEXT,                    -- hdd, ssd, nvme, usb, unknown
+    size       REAL,
+    health     TEXT,                    -- SMART overall health: PASSED, OK, FAILED, UNKNOWN
+    wearout    INTEGER,                 -- SSD rated life left, %
+    used       TEXT,
+    rpm        INTEGER,
+    temp       INTEGER,
+    hours      INTEGER,
+    counters   TEXT NOT NULL DEFAULT '{}',
+    issues     TEXT NOT NULL DEFAULT '[]',
+    smart      TEXT NOT NULL DEFAULT '{}',
+    online     INTEGER NOT NULL DEFAULT 1,
+    muted      INTEGER NOT NULL DEFAULT 0,
+    first_seen REAL,
+    updated    REAL
+);
 
 CREATE TABLE IF NOT EXISTS unifi_clients (
     mac           TEXT PRIMARY KEY,
