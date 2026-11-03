@@ -211,7 +211,15 @@ def poll(ctx):
     if cfg['alert_spikes']:
         check_spikes(ctx, now)
 
+    rewrites = optional(c, '/rewrite/list') or []
+    dhcp = optional(c, '/dhcp/status') or {}
     save_survey(db, 'adguard', {
+        'rewrites': [{'domain': r.get('domain'), 'answer': r.get('answer')} for r in rewrites if isinstance(r, dict)],
+        'dhcp_enabled': bool(dhcp.get('enabled')),
+        'leases': [{'ip': x.get('ip'), 'mac': str(x.get('mac') or '').lower(), 'hostname': x.get('hostname') or ''}
+                   for x in dhcp.get('leases') or []],
+        'static_leases': [{'ip': x.get('ip'), 'mac': str(x.get('mac') or '').lower(), 'hostname': x.get('hostname') or ''}
+                          for x in dhcp.get('static_leases') or []],
         'version': status.get('version'), 'protection': status.get('protection_enabled'),
         'running': status.get('running'), 'time_units': stats.get('time_units') or 'hours',
         'queries': stats.get('num_dns_queries') or 0, 'blocked': stats.get('num_blocked_filtering') or 0,
@@ -223,6 +231,14 @@ def poll(ctx):
     })
     return {'version': status.get('version'), 'protection': status.get('protection_enabled'),
             'new_queries': len(entries)}
+
+
+def optional(c, path):
+    """An endpoint that may be missing or forbidden on some setups; None instead of failing the poll."""
+    try:
+        return c.get(path)
+    except IntegrationError:
+        return None
 
 
 def top_list(items, limit=15):

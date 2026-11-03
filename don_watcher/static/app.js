@@ -137,7 +137,7 @@ function showLogin(title) {
 }
 
 function switchView(view) {
-  if (!['monitors', 'proxmox', 'network', 'optimise', 'incidents', 'notifiers', 'settings'].includes(view)) view = 'monitors';
+  if (!['monitors', 'proxmox', 'network', 'ipam', 'optimise', 'incidents', 'notifiers', 'settings'].includes(view)) view = 'monitors';
   state.view = view;
   history.replaceState(null, '', `#${view}`);
   for (const b of $$('#tabs button')) b.classList.toggle('active', b.dataset.view === view);
@@ -148,7 +148,7 @@ function switchView(view) {
 async function refresh() {
   clearTimeout(state.timer);
   const loaders = {
-    monitors: loadMonitors, proxmox: loadProxmox, network: loadNetwork, optimise: loadOptimise,
+    monitors: loadMonitors, proxmox: loadProxmox, network: loadNetwork, ipam: loadIpam, optimise: loadOptimise,
     incidents: loadIncidents, notifiers: loadNotifiers, settings: loadSettings,
   };
   try {

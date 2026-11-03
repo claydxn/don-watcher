@@ -432,3 +432,60 @@ details summary { cursor: pointer; margin: 10px 0 6px; }
 .dev-grid { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
 .dev { align-items: flex-start; }
 .dev > .dot { margin-top: 5px; }
+
+/* IPAM */
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .95em; }
+.ipam-search { width: 100%; margin: 4px 0 12px; }
+.ipam-results { margin-bottom: 14px; }
+.small-check { font-size: 13px; color: var(--muted); margin: -6px 0 12px; }
+.btn.back { padding-left: 0; margin-bottom: 6px; }
+.next-free { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 14px 0; font-size: 13.5px; }
+.chip-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { background: var(--surface-2); border-radius: 6px; padding: 2px 8px; font-size: 12.5px; }
+.free-row td { color: var(--muted); }
+.free-row td strong { font-weight: 500; }
+:root { --ip-gw: #8b5cf6; --ip-infra: #0ea5e9; --ip-static: #2563eb; --ip-res: #14b8a6; --ip-lease: #22c55e; --ip-unrec: #f59e0b; --ip-recent: #64748b; --ip-reserved: #ec4899; }
+.ipstate { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 99px; white-space: nowrap;
+  background: var(--surface-2); color: var(--muted); }
+.ipstate.gateway { color: var(--ip-gw); background: color-mix(in srgb, var(--ip-gw) 15%, transparent); }
+.ipstate.static { color: var(--ip-static); background: color-mix(in srgb, var(--ip-static) 15%, transparent); }
+.ipstate.infrastructure { color: var(--ip-infra); background: color-mix(in srgb, var(--ip-infra) 15%, transparent); }
+.ipstate.reserved { color: var(--ip-reserved); background: color-mix(in srgb, var(--ip-reserved) 15%, transparent); }
+.ipstate.dhcp, .ipstate.reservation { color: var(--ip-res); background: color-mix(in srgb, var(--ip-res) 15%, transparent); }
+.ipstate.leased { color: var(--ip-lease); background: color-mix(in srgb, var(--ip-lease) 15%, transparent); }
+.ipstate.unrecorded { color: var(--ip-unrec); background: color-mix(in srgb, var(--ip-unrec) 15%, transparent); }
+.ipstate.recent { color: var(--ip-recent); background: color-mix(in srgb, var(--ip-recent) 18%, transparent); }
+.ip-map { display: grid; grid-template-columns: repeat(auto-fill, minmax(34px, 1fr)); gap: 3px; }
+.ipcell { font: 600 10.5px/1 ui-monospace, Consolas, monospace; height: 26px; border-radius: 4px; cursor: pointer; padding: 0;
+  border: 1px solid transparent; background: var(--surface-2); color: var(--muted); }
+.ipcell:hover { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ipcell.pool { background: color-mix(in srgb, var(--ip-lease) 7%, var(--surface-2)); border-style: dashed; border-color: color-mix(in srgb, var(--ip-lease) 35%, var(--border)); }
+.ipcell.gateway { background: var(--ip-gw); color: #fff; }
+.ipcell.static { background: var(--ip-static); color: #fff; }
+.ipcell.infrastructure { background: var(--ip-infra); color: #fff; }
+.ipcell.reserved { background: var(--ip-reserved); color: #fff; }
+.ipcell.dhcp, .ipcell.reservation { background: var(--ip-res); color: #fff; }
+.ipcell.leased { background: var(--ip-lease); color: #fff; }
+.ipcell.unrecorded { background: var(--ip-unrec); color: #1b1300; }
+.ipcell.recent { background: color-mix(in srgb, var(--ip-recent) 55%, var(--surface-2)); color: #fff; }
+.ipcell.warn { box-shadow: inset 0 0 0 2px var(--warn); }
+.ipcell.conflict { box-shadow: inset 0 0 0 2px var(--down); }
+.ip-legend { justify-content: flex-start; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; }
+.legend i.ipcell-key { width: 12px; height: 12px; border-radius: 3px; background: var(--surface-2); border: 1px solid var(--border); }
+.ipcell-key.gateway { background: var(--ip-gw) !important; }
+.ipcell-key.static { background: var(--ip-static) !important; }
+.ipcell-key.infrastructure { background: var(--ip-infra) !important; }
+.ipcell-key.reserved { background: var(--ip-reserved) !important; }
+.ipcell-key.reservation { background: var(--ip-res) !important; }
+.ipcell-key.leased { background: var(--ip-lease) !important; }
+.ipcell-key.unrecorded { background: var(--ip-unrec) !important; }
+.ipcell-key.recent { background: var(--ip-recent) !important; }
+.ipcell-key.pool { border-style: dashed !important; border-color: var(--ip-lease) !important; }
+@media (max-width: 700px) { .ip-map { grid-template-columns: repeat(auto-fill, minmax(30px, 1fr)); } }
+.card.adopt { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 14px; font-size: 13.5px; }
+#view-ipam .int-head { flex-wrap: wrap; }
+#view-ipam .int-head > div:first-child { min-width: 0; flex: 1 1 260px; }
+#view-ipam .net-toolbar { flex-wrap: wrap; }
+#view-ipam .seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+#view-ipam .seg::-webkit-scrollbar { display: none; }
+#view-ipam .seg button { white-space: nowrap; flex: 0 0 auto; }

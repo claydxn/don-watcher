@@ -217,6 +217,55 @@ CREATE TABLE IF NOT EXISTS dns_clients (
     last_seen REAL
 );
 
+-- IPAM: what you record. Observed addresses come from the integrations and ipam_scan.
+CREATE TABLE IF NOT EXISTS ipam_vlans (
+    id          INTEGER PRIMARY KEY,
+    vid         INTEGER NOT NULL UNIQUE,
+    name        TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    source      TEXT NOT NULL DEFAULT 'manual'
+);
+CREATE TABLE IF NOT EXISTS ipam_subnets (
+    id           INTEGER PRIMARY KEY,
+    cidr         TEXT NOT NULL UNIQUE,
+    name         TEXT NOT NULL DEFAULT '',
+    description  TEXT NOT NULL DEFAULT '',
+    location     TEXT NOT NULL DEFAULT '',
+    vlan_id      INTEGER REFERENCES ipam_vlans(id) ON DELETE SET NULL,
+    gateway      TEXT NOT NULL DEFAULT '',
+    dns          TEXT NOT NULL DEFAULT '[]',
+    domain       TEXT NOT NULL DEFAULT '',
+    dhcp_start   TEXT NOT NULL DEFAULT '',
+    dhcp_end     TEXT NOT NULL DEFAULT '',
+    scan_enabled INTEGER NOT NULL DEFAULT 0,
+    last_scan    REAL,
+    source       TEXT NOT NULL DEFAULT 'manual',  -- manual or unifi
+    source_id    TEXT,
+    created      REAL,
+    updated      REAL
+);
+CREATE TABLE IF NOT EXISTS ipam_addresses (
+    id          INTEGER PRIMARY KEY,
+    subnet_id   INTEGER NOT NULL REFERENCES ipam_subnets(id) ON DELETE CASCADE,
+    ip          TEXT NOT NULL,
+    kind        TEXT NOT NULL DEFAULT 'static',  -- static, reserved, dhcp, infrastructure
+    hostname    TEXT NOT NULL DEFAULT '',
+    mac         TEXT NOT NULL DEFAULT '',
+    dns_name    TEXT NOT NULL DEFAULT '',
+    owner       TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    created     REAL,
+    updated     REAL,
+    UNIQUE (subnet_id, ip)
+);
+CREATE TABLE IF NOT EXISTS ipam_scan (
+    ip    TEXT PRIMARY KEY,
+    alive INTEGER NOT NULL DEFAULT 0,
+    rtt   REAL,
+    ptr   TEXT NOT NULL DEFAULT '',
+    ts    REAL
+);
+
 -- Slow-changing facts gathered by the integrations for the Optimise tab, one JSON blob per source.
 CREATE TABLE IF NOT EXISTS surveys (
     source  TEXT PRIMARY KEY,

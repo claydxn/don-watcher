@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
 import mock_apis  # noqa: E402
-from don_watcher import adguard, optimise, proxmox, proxmox_disks, proxmox_survey, unifi  # noqa: E402
+from don_watcher import adguard, api_ipam, ipam, optimise, proxmox, proxmox_disks, proxmox_survey, unifi  # noqa: E402
 from don_watcher.db import DB  # noqa: E402
 from don_watcher.integrations import Alerter, IntegrationError, clean_config, load_survey, save_config, save_survey  # noqa: E402
 
@@ -358,5 +358,102 @@ ids = {f['id']: f for f in optimise.build(db)['findings']}
 check('Optimise: devices with most lookups blocked', 'dns-heavy-blocked' in ids and 'Living room TV' in ids['dns-heavy-blocked']['detail'])
 check('Optimise: devices that never query AdGuard', 'dns-bypass' in ids and 'reolink' in ids['dns-bypass']['detail'])
 check('Optimise: no single-client warning when devices are distinct', 'dns-one-client' not in ids)
+
+# ---------------- IPAM ----------------
+proxmox.poll(pctx)                                  # picks up guest IPs (config and guest agent)
+pctx.state.pop('survey_at', None)
+proxmox.poll(pctx)                                  # and the node's bridge address
+uctx.state.pop('survey_at', None)
+unifi.poll(uctx)                                    # survey + automatic IPAM sync from UniFi
+nets = {r['cidr']: ipam.load_subnet(r) for r in db.all('SELECT * FROM ipam_subnets')}
+check('UniFi networks imported as subnets', set(nets) == {'192.168.1.0/24', '192.168.30.0/24'})
+default, iot = nets['192.168.1.0/24'], nets['192.168.30.0/24']
+check('gateway, DNS, domain and DHCP range from UniFi', default['gateway'] == '192.168.1.1'
+      and default['dns'] == ['192.168.1.53', '1.1.1.1'] and default['domain'] == 'home.lan'
+      and (default['dhcp_start'], default['dhcp_end']) == ('192.168.1.100', '192.168.1.254'))
+check('network without DHCP DNS uses its gateway for DNS', iot['dns'] == ['192.168.30.1'])
+vlan30 = db.one('SELECT * FROM ipam_vlans WHERE vid=30')
+check('VLAN created and linked', vlan30 and iot['vlan_id'] == vlan30['id'] and vlan30['name'] == 'IoT')
+db.run("UPDATE ipam_subnets SET name='Main LAN', description='Everything trusted' WHERE id=?", (default['id'],))
+ipam.sync_unifi(db)
+again = ipam.load_subnet(db.one('SELECT * FROM ipam_subnets WHERE id=?', (default['id'],)))
+check('re-sync keeps your names and notes, adds nothing', again['name'] == 'Main LAN'
+      and again['description'] == 'Everything trusted' and db.one('SELECT COUNT(*) AS n FROM ipam_subnets')['n'] == 2)
+
+view = ipam.subnet_view(db, again)
+rows = {r['ip']: r for r in view['rows']}
+check('every usable address listed', len(view['rows']) == 254 and view['summary']['usable'] == 254)
+check('used + free adds up', view['summary']['used'] + view['summary']['free'] == 254)
+check('gateway marked', rows['192.168.1.1']['state'] == 'gateway')
+check('UniFi DHCP reservation with its local DNS record', rows['192.168.1.10']['state'] == 'reservation'
+      and 'nas.home.lan' in rows['192.168.1.10']['dns'])
+check('Proxmox node address found, with its AdGuard DNS rewrite', rows['192.168.1.5']['state'] == 'unrecorded'
+      and 'Proxmox' in rows['192.168.1.5']['sources'] and 'pve.home.lan' in rows['192.168.1.5']['dns'])
+check('container static IP from its config', 'Proxmox' in rows['192.168.1.53']['sources']
+      and rows['192.168.1.53']['name'].startswith('CT 101'))
+check('VM IP from the guest agent', 'Proxmox' in rows['192.168.1.80']['sources'])
+check('UniFi devices placed in the subnet', rows['192.168.1.2']['name'] == 'Office AP')
+check('free addresses inside the DHCP pool are marked as pool', rows['192.168.1.200']['state'] == 'free'
+      and rows['192.168.1.200']['in_pool'])
+check('next free address skips used ones and the DHCP pool', ipam.next_free(view) == '192.168.1.3')
+check('next free in the pool', ipam.next_free(view, in_pool=True) == '192.168.1.100')
+
+R = lambda body=None, query=None: types.SimpleNamespace(db=db, body=body or {}, query=query or {})  # noqa: E731
+def api_error(fn, *args):
+    try:
+        fn(*args)
+    except api_ipam.ApiError as e:
+        return e.message
+    return ''
+check('rejects a gateway outside the subnet', 'outside' in api_error(api_ipam.api_ipam_subnet_create,
+      R({'cidr': '10.20.0.0/24', 'gateway': '10.30.0.1'})))
+check('rejects a backwards DHCP range', 'starts after' in api_error(api_ipam.api_ipam_subnet_create,
+      R({'cidr': '10.20.0.0/24', 'dhcp_start': '10.20.0.200', 'dhcp_end': '10.20.0.100'})))
+check('rejects an address in no recorded subnet', 'isn’t in any recorded subnet' in api_error(
+      api_ipam.api_ipam_address_create, R({'ip': '172.16.5.5'})))
+check('rejects the broadcast address', 'broadcast' in api_error(api_ipam.api_ipam_address_create, R({'ip': '192.168.1.255'})))
+created = api_ipam.api_ipam_address_create(R({'ip': '192.168.1.150', 'kind': 'static', 'hostname': 'printer',
+                                              'mac': 'AA-BB-CC-DD-EE-FF', 'dns_name': 'Printer.home.lan.'}))
+rec = db.one('SELECT * FROM ipam_addresses WHERE id=?', (created['id'],))
+check('address record saved, MAC and DNS name normalised', rec['mac'] == 'aa:bb:cc:dd:ee:ff'
+      and rec['dns_name'] == 'printer.home.lan' and created['subnet_id'] == default['id'])
+check('duplicate record rejected', 'already recorded' in api_error(api_ipam.api_ipam_address_create, R({'ip': '192.168.1.150'})))
+api_ipam.api_ipam_address_create(R({'ip': '192.168.1.20', 'kind': 'static', 'mac': '11:22:33:44:55:66', 'hostname': 'old-pc'}))
+view = ipam.subnet_view(db, again)
+rows = {r['ip']: r for r in view['rows']}
+check('static inside the DHCP pool flagged', any('inside the DHCP pool' in i['text'] for i in rows['192.168.1.150']['issues']))
+check('recorded MAC differs from the device using it', any(i['level'] == 'conflict' and 'Recorded for 11:22:33:44:55:66'
+                                                            in i['text'] for i in rows['192.168.1.20']['issues']))
+check('record name wins over discovered name', rows['192.168.1.20']['name'] == 'old-pc')
+api_ipam.api_ipam_subnet_create(R({'cidr': '192.168.1.0/25', 'name': 'Overlap test'}))
+ov = ipam.overview(db)
+check('overlapping subnets reported', any('overlaps' in i['text'] for i in ov['issues']))
+check('overview summarises each subnet', all('summary' in x for x in ov['subnets']) and ov['vlans'][0]['vid'] == 30)
+db.run("DELETE FROM ipam_subnets WHERE cidr='192.168.1.0/25'")
+adopted = api_ipam.api_ipam_adopt(R({}), str(default['id']))
+recs = {r['ip']: r for r in db.all('SELECT * FROM ipam_addresses WHERE subnet_id=?', (default['id'],))}
+check('Record all documents in-use addresses with discovered details', adopted['added'] >= 5
+      and recs['192.168.1.2']['kind'] == 'infrastructure' and recs['192.168.1.5']['kind'] == 'infrastructure'
+      and recs['192.168.1.53']['kind'] == 'static' and recs['192.168.1.53']['hostname'].startswith('CT 101')
+      and recs['192.168.1.5']['dns_name'] == 'pve.home.lan' and recs['192.168.1.2']['mac'] == 'f4:e2:00:00:00:02')
+check('nothing left unrecorded after Record all', ipam.subnet_view(db, again)['summary']['unrecorded'] == 0)
+check('search finds DNS names', any(h['ip'] == '192.168.1.10' for h in ipam.search(db, 'nas.home')))
+check('search finds MACs', any(h['ip'] == '192.168.1.2' for h in ipam.search(db, 'f4:e2:00:00:00:02')))
+
+ipam._ptr = lambda ip: 'cam.home.lan' if ip == '192.168.30.12' else ''
+check('ping scan of the IoT subnet', ipam.scan(db, iot, ping=lambda ip: (ip in ('192.168.30.12', '192.168.30.15'), 2.0)))
+rows = {r['ip']: r for r in ipam.subnet_view(db, iot)['rows']}
+check('scan finds an unrecorded device, with reverse DNS', rows['192.168.30.12']['state'] == 'unrecorded'
+      and 'Ping scan' in rows['192.168.30.12']['sources'] and 'cam.home.lan' in rows['192.168.30.12']['dns'])
+check('scan time recorded', db.one('SELECT last_scan FROM ipam_subnets WHERE id=?', (iot['id'],))['last_scan'])
+try:
+    ipam.scan(db, {'id': 999, 'cidr': '10.0.0.0/16'})
+    check('refuses to scan huge subnets', False)
+except ValueError:
+    check('refuses to scan huge subnets', True)
+big = api_ipam.api_ipam_subnet_create(R({'cidr': '10.200.0.0/16', 'name': 'Big'}))
+bv = ipam.subnet_view(db, ipam.load_subnet(db.one('SELECT * FROM ipam_subnets WHERE id=?', (big['id'],))))
+check('large subnets list only used addresses but count everything', not bv['summary']['listable']
+      and bv['summary']['usable'] == 65534 and len(bv['rows']) == 0)
 print('\nFAILED:' if fails else '\nALL PASSED', fails)
 sys.exit(1 if fails else 0)

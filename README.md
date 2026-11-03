@@ -10,6 +10,7 @@ A small self-hosted uptime monitor - think UptimeRobot, running in a 256 MB LXC 
 - **Proxmox integration:** node, container, VM and storage health with CPU / memory / disk charts, plus the SMART health of every physical disk. Alerts when a guest stops or restarts, usage crosses a threshold (adjustable per guest), a storage pool fills up, a backup job fails, or a disk reports errors, runs hot, wears out or disappears
 - **UniFi integration:** alerts when an unknown device joins, several join at once, a known device turns up on the wrong network/VLAN, a watched device drops off, a device is active at an hour it never normally is, or a gateway / switch / AP goes offline
 - **AdGuard Home integration:** per-device DNS activity on the Network tab: what each device looks up, what gets blocked, and the live query log. Alerts if protection is turned off or a device suddenly starts hitting blocked domains
+- **IPAM tab:** your VLANs and subnets with gateway, DNS and DHCP range, and every address in them: static, DHCP reservation, leased, free or in conflict, merged from UniFi, Proxmox, AdGuard and optional ping scans
 - **Optimise tab:** ranked, explained recommendations across Proxmox sizing, storage, disk replacement, backups, VLANs, Wi-Fi, UniFi devices and DNS, each with how to fix it
 - **No dependencies:** Python 3.9+ standard library and SQLite. Nothing to `pip install`.
 
@@ -172,6 +173,45 @@ How it works:
   - devices that never query AdGuard (hard-coded DNS or DNS-over-HTTPS skipping your filtering)
   - devices with most of their lookups blocked
 - **Per-device stats need devices to ask AdGuard directly.** If your UniFi network hands out the router as the DNS server, set each network's DHCP DNS server to the AdGuard address.
+
+## IPAM tab
+
+Keeps track of your VLANs, subnets and every address in them. What you record is combined with what the network reports, so you can see what's used, what's free and what's wrong.
+
+- **Subnets:** CIDR, name, VLAN, gateway, DNS servers, domain, DHCP range, location and notes. Each one shows how many addresses are used and free, and how full the DHCP pool is.
+- **VLANs:** ID, name, description and the subnets on each.
+- **Every address:** each address in a subnet (up to 4,096; larger subnets list only the used ones) has one state:
+  - *gateway*
+  - *static*, *infrastructure* or *reserved*: recorded by you
+  - *DHCP reservation*: from UniFi or AdGuard
+  - *DHCP (in use)*
+  - *in use, not recorded*: an undocumented static device
+  - *recently used*: seen in the last 30 days
+  - *free*, with free addresses inside the DHCP pool marked separately
+  - Each address also shows the device name, MAC, DNS names, which sources saw it, and when it was last seen.
+- **Address map:** a colour-coded grid of the whole subnet. Click any address to see what's known about it and to record it.
+- **Where the data comes from:**
+  - UniFi: clients, UniFi devices, DHCP reservations and their local DNS records, and each network's gateway, DNS and domain
+  - Proxmox: container IPs from their config, VM IPs from the guest agent, and the node's bridge address
+  - AdGuard Home: DNS rewrites (local DNS records), DHCP leases if AdGuard runs DHCP, and the devices making DNS queries
+  - Ping scans: reverse DNS for the addresses that answer
+- **UniFi sync:** your UniFi networks become subnets and VLANs automatically, updated every 10 minutes. The addressing (CIDR, gateway, DNS, DHCP range, VLAN) follows UniFi. Names, notes and location you add are kept. Turn automatic sync off on the IPAM tab if you'd rather manage everything by hand.
+- **Problems flagged:**
+  - an address used by more than one device
+  - a recorded MAC that differs from the device actually using the address
+  - a static address inside the DHCP pool
+  - overlapping subnets
+  - DHCP pools or subnets over 90% full
+  - recorded devices not seen for 30 days
+  - devices seen on the network outside any recorded subnet
+- **Other tools:**
+  - **Next free address,** outside the DHCP pool, ready to record.
+  - **Record all:** documents every in-use but unrecorded address from what was discovered. UniFi gear and Proxmox hosts are recorded as infrastructure, everything else as static.
+  - **Global search** by IP, MAC, hostname or DNS name.
+  - **CSV export** per subnet.
+  - **Ping scan** on demand, or every 6 hours per subnet, for subnets up to /22. The scan runs from the don-watcher container, so it only reaches subnets the container can route to.
+
+Recording an address only documents it in don-watcher. It never changes the device, the DHCP server or DNS.
 
 ## Optimise tab
 

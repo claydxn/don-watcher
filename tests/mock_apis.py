@@ -45,7 +45,8 @@ Error Information Log Entries:      0
 INITIAL = {
     'guests': {
         101: dict(type='lxc', name='adguard', status='running', cpu=0.02, maxcpu=1, mem=180e6, maxmem=512e6,
-                  disk=1.1 * GiB, maxdisk=4 * GiB, uptime=86400 * 3, netin=1e9, netout=2e9, onboot=1),
+                  disk=1.1 * GiB, maxdisk=4 * GiB, uptime=86400 * 3, netin=1e9, netout=2e9, onboot=1,
+                  net0='name=eth0,bridge=vmbr0,hwaddr=BC:24:11:00:01:01,ip=192.168.1.53/24,gw=192.168.1.1,type=veth'),
         102: dict(type='lxc', name='don-watcher', status='running', cpu=0.01, maxcpu=1, mem=60e6, maxmem=256e6,
                   disk=0.5 * GiB, maxdisk=2 * GiB, uptime=3600, netin=1e8, netout=1e8, onboot=1),
         103: dict(type='lxc', name='minecraft', status='running', cpu=0.35, maxcpu=4, mem=3.1e9, maxmem=4e9,
@@ -133,7 +134,8 @@ INITIAL = {
     'networks': [
         dict(_id='net-wan', name='Internet 1', purpose='wan'),
         dict(_id='net-default', name='Default', purpose='corporate', ip_subnet='192.168.1.1/24', dhcpd_enabled=True,
-             dhcpd_start='192.168.1.6', dhcpd_stop='192.168.1.254', igmp_snooping=False),
+             dhcpd_start='192.168.1.100', dhcpd_stop='192.168.1.254', igmp_snooping=False, dhcpd_dns_enabled=True,
+             dhcpd_dns_1='192.168.1.53', dhcpd_dns_2='1.1.1.1', domain_name='home.lan'),
         dict(_id='net-iot', name='IoT', purpose='corporate', vlan_enabled=True, vlan=30, ip_subnet='192.168.30.1/24',
              dhcpd_enabled=True, dhcpd_start='192.168.30.10', dhcpd_stop='192.168.30.11', igmp_snooping=False),
     ],
@@ -144,6 +146,11 @@ INITIAL = {
              networkconf_id='net-iot', wlan_band='2g'),
         dict(_id='w3', name='Guest', enabled=True, security='open', is_guest=True, networkconf_id='net-default',
              wlan_band='both', l2_isolation=False),
+    ],
+    'users': [
+        dict(_id='u1', mac='aa:bb:cc:00:00:02', name='NAS', use_fixedip=True, fixed_ip='192.168.1.10',
+             network_id='net-default', local_dns_record_enabled=True, local_dns_record='nas.home.lan'),
+        dict(_id='u2', mac='aa:bb:cc:00:00:01', name='Phone', use_fixedip=False),
     ],
     'zfs': [
         dict(name='rpool', size=1000e9, alloc=840e9, free=160e9, frag=23, dedup=1.0, health='ONLINE',
@@ -317,7 +324,20 @@ class H(BaseHTTPRequestHandler):
                                            for v in S['not_backed_up']]})
             m = re.fullmatch(r'/nodes/pve/(lxc|qemu)/(\d+)/config', p)
             if m:
-                return self.send({'data': {'onboot': S['guests'][int(m[2])].get('onboot', 0)}})
+                g = S['guests'][int(m[2])]
+                return self.send({'data': {'onboot': g.get('onboot', 0), **({'net0': g['net0']} if g.get('net0') else {})}})
+            m = re.fullmatch(r'/nodes/pve/qemu/(\d+)/agent/network-get-interfaces', p)
+            if m:
+                if not S['guests'][int(m[1])].get('agent'):
+                    return self.send({'data': None, 'message': 'QEMU guest agent is not running'}, 500)
+                return self.send({'data': {'result': [
+                    {'name': 'lo', 'hardware-address': '00:00:00:00:00:00', 'ip-addresses': [{'ip-address': '127.0.0.1', 'ip-address-type': 'ipv4'}]},
+                    {'name': 'enp6s18', 'hardware-address': 'bc:24:11:00:02:00',
+                     'ip-addresses': [{'ip-address': '192.168.1.80', 'ip-address-type': 'ipv4', 'prefix': 24},
+                                      {'ip-address': 'fe80::1', 'ip-address-type': 'ipv6'}]}]}})
+            if p == '/nodes/pve/network':
+                return self.send({'data': [{'iface': 'vmbr0', 'type': 'bridge', 'address': '192.168.1.5', 'cidr': '192.168.1.5/24',
+                                            'gateway': '192.168.1.1'}, {'iface': 'enp1s0', 'type': 'eth'}]})
             m = re.fullmatch(r'/nodes/pve/qemu/(\d+)/agent/get-fsinfo', p)
             if m:
                 if not S['guests'][int(m[1])].get('agent'):
@@ -355,6 +375,8 @@ class H(BaseHTTPRequestHandler):
             return self.send({'meta': {'rc': 'ok'}, 'data': [d for d in S['classic_devices'] if d['mac'] == m[1]]})
         if p == '/proxy/network/api/s/default/rest/networkconf':
             return self.send({'meta': {'rc': 'ok'}, 'data': S['networks']})
+        if p == '/proxy/network/api/s/default/rest/user':
+            return self.send({'meta': {'rc': 'ok'}, 'data': S['users']})
         if p == '/proxy/network/api/s/default/rest/wlanconf':
             return self.send({'meta': {'rc': 'ok'}, 'data': S['wlans']})
         return self.send({'error': 'not found'}, 404)
@@ -382,6 +404,11 @@ def _adguard(self, p, q):
                           'top_blocked_domains': count(blocked, lambda e: e['question']['name']),
                           'top_clients': count(log, lambda e: e['client']),
                           'top_upstreams_responses': [{'https://dns.quad9.net:443/dns-query': len(log) - len(blocked)}]})
+    if p == '/rewrite/list':
+        return self.send([{'domain': 'pve.home.lan', 'answer': '192.168.1.5'}, {'domain': 'nas.home.lan', 'answer': '192.168.1.10'},
+                          {'domain': 'adguard.home.lan', 'answer': '192.168.1.53'}])
+    if p == '/dhcp/status':
+        return self.send({'enabled': False, 'leases': [], 'static_leases': []})
     if p == '/querylog':
         limit = int((q.get('limit') or ['500'])[0])
         items = log

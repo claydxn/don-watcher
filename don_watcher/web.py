@@ -500,6 +500,7 @@ def api_public_status(req):
 
 def serve(db, engine, integrations, host, port):
     from . import api_integrations  # noqa: F401  (registers the integration routes)
+    from . import api_ipam  # noqa: F401  (registers the IPAM routes)
     Handler.db = db
     Handler.engine = engine
     Handler.integrations = integrations

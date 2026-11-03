@@ -130,7 +130,7 @@ def backup_history(c, nodes, previous, now, errors):
 def collect(c, nodes, now, previous=None):
     previous = previous or {}
     errors = []
-    zfs, thin, storages, backups = [], [], [], {}
+    zfs, thin, storages, backups, node_ips = [], [], [], {}, []
     for node in nodes:
         n = quote(node)
         for p in get(c, f'/nodes/{n}/disks/zfs', errors) or []:
@@ -143,6 +143,10 @@ def collect(c, nodes, now, previous=None):
                 'status': detail.get('status') or '', 'vdevs': vdevs(name, detail),
                 'leaf_errors': leaf_errors(detail), 'scrub_days': scrub_age_days(detail.get('scan'), now),
             })
+        for iface in get(c, f'/nodes/{n}/network', errors) or []:
+            if iface.get('address') and iface.get('type') in ('bridge', 'eth', 'bond', 'vlan', 'OVSBridge', 'OVSIntPort'):
+                node_ips.append({'node': node, 'iface': iface.get('iface'), 'address': iface['address'],
+                                 'cidr': iface.get('cidr') or '', 'gateway': iface.get('gateway') or ''})
         for t in get(c, f'/nodes/{n}/disks/lvmthin', errors) or []:
             thin.append({'node': node, 'name': f"{t.get('vg')}/{t.get('lv')}", 'size': t.get('lv_size'),
                          'used': t.get('used'), 'meta_size': t.get('metadata_size'),
@@ -183,7 +187,7 @@ def collect(c, nodes, now, previous=None):
     jobs = get(c, '/cluster/backup', errors)
     uncovered = get(c, '/cluster/backup-info/not-backed-up', errors)
     return {
-        'zfs': zfs, 'lvmthin': thin, 'backup_storages': storages, 'backups': backups,
+        'zfs': zfs, 'lvmthin': thin, 'backup_storages': storages, 'backups': backups, 'node_ips': node_ips,
         'task_backups': history, 'task_failures': failures, 'seen_tasks': seen_tasks, 'history_ok': history_ok,
         'files_hidden': bool(storages) and visible == 0 and bool(history),
         'jobs': len(jobs) if isinstance(jobs, list) else None,

@@ -8,6 +8,7 @@ import time
 from datetime import datetime
 from urllib.parse import quote
 
+from . import ipam
 from .integrations import HttpError, IntegrationError, http_json, resolve_alerts, save_survey
 from .notify import fmt_duration
 
@@ -140,7 +141,10 @@ def poll(ctx):
     names = {d.get('id'): d.get('name') or d.get('model') or d.get('macAddress') for d in devices}
     if classic is not None and now - st.get('survey_at', 0) >= SURVEY_REFRESH:
         st['survey_at'] = now
-        save_survey(db, 'unifi', survey(c, site.get('internalReference') or 'default', classic))
+        data = survey(c, site.get('internalReference') or 'default', classic)
+        save_survey(db, 'unifi', data)
+        if db.get_setting('ipam_unifi_sync', '1') == '1':
+            ipam.sync_unifi(db, data)
     sync_devices(ctx, devices, now)
 
     online = {}
@@ -334,6 +338,10 @@ def survey(c, site_ref, clients):
             'dhcp': bool(n.get('dhcpd_enabled')), 'dhcp_start': n.get('dhcpd_start'), 'dhcp_stop': n.get('dhcpd_stop'),
             'igmp_snooping': bool(n.get('igmp_snooping')),
             'isolated': bool(n.get('network_isolation_enabled')),
+            'gateway': n.get('dhcpd_gateway') if n.get('dhcpd_gateway_enabled') else '',
+            'dns': [n[k] for k in ('dhcpd_dns_1', 'dhcpd_dns_2', 'dhcpd_dns_3', 'dhcpd_dns_4')
+                    if n.get('dhcpd_dns_enabled') and n.get(k)],
+            'domain': n.get('domain_name') or '', 'lease': n.get('dhcpd_leasetime'),
         })
     net_names = {n['id']: n['name'] for n in networks}
 
@@ -360,8 +368,14 @@ def survey(c, site_ref, clients):
             'satisfaction': num(x.get('satisfaction')), 'ap': x.get('ap_mac') or '',
             'retries': round(100 * (x.get('tx_retries') or 0) / attempts, 1) if attempts > 100 else None,
         })
+    reservations = []
+    for u in c.classic(site_ref, 'rest/user') or []:
+        if u.get('use_fixedip') and u.get('fixed_ip'):
+            reservations.append({'mac': str(u.get('mac') or '').lower(), 'ip': u['fixed_ip'],
+                                 'name': u.get('name') or u.get('hostname') or '', 'network': net_names.get(u.get('network_id'), ''),
+                                 'dns': u.get('local_dns_record') if u.get('local_dns_record_enabled') else ''})
     return {'aps': aps, 'switches': switches, 'gateways': gateways, 'networks': networks, 'wlans': wlans,
-            'clients': wifi, 'devices': summaries}
+            'clients': wifi, 'devices': summaries, 'reservations': reservations}
 
 
 def temperature(d):

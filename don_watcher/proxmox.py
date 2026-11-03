@@ -1,5 +1,6 @@
 """Proxmox VE integration: node, guest and storage health through the read-only API."""
 import json
+import re
 import time
 from urllib.parse import quote
 
@@ -80,6 +81,39 @@ def fsinfo(c, base):
     return list(seen.values()) or None
 
 
+def config_ips(cfg):
+    """Static IPv4 addresses from a guest config: net0..netN (containers) or ipconfig0..N (VM cloud-init)."""
+    ips, macs = [], {}
+    for key, value in sorted(cfg.items()):
+        if not re.fullmatch(r'(net|ipconfig)\d+', key):
+            continue
+        parts = dict(p.split('=', 1) for p in str(value).split(',') if '=' in p)
+        ip = parts.get('ip', '').split('/')[0]
+        if ip and ip not in ('dhcp', 'manual') and re.fullmatch(r'\d+\.\d+\.\d+\.\d+', ip):
+            ips.append(ip)
+            mac = parts.get('hwaddr') or next((v for k, v in parts.items() if k in ('virtio', 'e1000', 'vmxnet3', 'rtl8139')), '')
+            if mac:
+                macs[ip] = mac.lower()
+    return ips, macs
+
+
+def agent_ips(c, base):
+    """IPv4 addresses the QEMU guest agent reports inside a VM, or None without an agent."""
+    try:
+        data = c.get(base + '/agent/network-get-interfaces', timeout=5) or {}
+    except IntegrationError:
+        return None
+    ips, macs = [], {}
+    for iface in data.get('result') or []:
+        for a in iface.get('ip-addresses') or []:
+            ip = a.get('ip-address') or ''
+            if a.get('ip-address-type') == 'ipv4' and not ip.startswith(('127.', '169.254.')):
+                ips.append(ip)
+                if iface.get('hardware-address'):
+                    macs[ip] = iface['hardware-address'].lower()
+    return ips, macs
+
+
 def poll(ctx):
     db, cfg, st = ctx.db, ctx.cfg, ctx.state
     c = Client(cfg)
@@ -104,8 +138,8 @@ def poll(ctx):
             'extra': {'type': r.get('plugintype'), 'shared': r.get('shared')} if kind == 'storage' else {},
         })
 
-    configs = st.setdefault('configs', {})   # rid -> (fetched_at, onboot)
-    agents = st.setdefault('agent', {})      # rid -> (fetched_at, filesystems or None)
+    configs = st.setdefault('configs', {})   # rid -> (fetched_at, onboot, (ips, macs))
+    agents = st.setdefault('agent', {})      # rid -> (fetched_at, filesystems or None, (ips, macs) or None)
     for row in rows:
         if row['kind'] == 'node' and row['status'] == 'online':
             try:
@@ -123,11 +157,13 @@ def poll(ctx):
         cached = configs.get(row['rid'])
         if not cached or now - cached[0] > CONFIG_REFRESH:
             try:
-                cached = (now, int(bool((c.get(base + '/config') or {}).get('onboot'))))
+                gcfg = c.get(base + '/config') or {}
+                cached = (now, int(bool(gcfg.get('onboot'))), config_ips(gcfg))
             except IntegrationError:
-                cached = (now, cached[1] if cached else None)
+                cached = (now, cached[1], cached[2]) if cached else (now, None, ([], {}))
             configs[row['rid']] = cached
         row['onboot'] = cached[1]
+        row['extra']['ips'], row['extra']['macs'] = list(cached[2][0]), dict(cached[2][1])
         if row['kind'] == 'qemu':
             # Proxmox can't see inside a VM's disk; only the guest agent can report usage.
             row['extra']['disk_size'] = row['maxdisk']
@@ -135,7 +171,10 @@ def poll(ctx):
             if row['status'] == 'running':
                 agent = agents.get(row['rid'])
                 if not agent or now - agent[0] > AGENT_REFRESH:
-                    agent = agents[row['rid']] = (now, fsinfo(c, base))
+                    agent = agents[row['rid']] = (now, fsinfo(c, base), agent_ips(c, base))
+                if agent[2]:
+                    row['extra']['ips'] = sorted(set(row['extra']['ips']) | set(agent[2][0]))
+                    row['extra']['macs'].update(agent[2][1])
                 if agent[1]:
                     fullest = max(agent[1], key=lambda f: f['used'] / f['total'])
                     row['disk'], row['maxdisk'] = fullest['used'], fullest['total']

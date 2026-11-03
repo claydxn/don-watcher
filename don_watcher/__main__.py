@@ -15,7 +15,7 @@ import os
 import secrets
 import sys
 
-from . import adguard, auth, integrations, proxmox, unifi
+from . import adguard, auth, integrations, ipam, proxmox, unifi
 from .db import DB
 
 MODULES = {'proxmox': proxmox, 'unifi': unifi, 'adguard': adguard}
@@ -83,6 +83,7 @@ def main():
     engine.start()
     manager = integrations.Integrations(db, MODULES)
     manager.start()
+    ipam.start_scheduler(db)
     serve(db, engine, manager, os.environ.get('DON_WATCHER_HOST', '0.0.0.0'), int(os.environ.get('DON_WATCHER_PORT', 8888)))
 
 
