@@ -9,7 +9,8 @@ A small self-hosted uptime monitor - think UptimeRobot, running in a 256 MB LXC 
 - **Retries:** a monitor must fail `retries + 1` checks in a row (re-tried every 20 s) before it is marked down, which stops flapping alerts
 - **Proxmox integration:** node, container, VM and storage health with CPU / memory / disk charts, plus the SMART health of every physical disk. Alerts when a guest stops or restarts, usage crosses a threshold (adjustable per guest), a storage pool fills up, a backup job fails, or a disk reports errors, runs hot, wears out or disappears
 - **UniFi integration:** alerts when an unknown device joins, several join at once, a known device turns up on the wrong network/VLAN, a watched device drops off, a device is active at an hour it never normally is, or a gateway / switch / AP goes offline
-- **Optimise tab:** ranked, explained recommendations across Proxmox sizing, storage, disk replacement, backups, VLANs, Wi-Fi and UniFi devices, each with how to fix it
+- **AdGuard Home integration:** per-device DNS activity on the Network tab: what each device looks up, what gets blocked, and the live query log. Alerts if protection is turned off or a device suddenly starts hitting blocked domains
+- **Optimise tab:** ranked, explained recommendations across Proxmox sizing, storage, disk replacement, backups, VLANs, Wi-Fi, UniFi devices and DNS, each with how to fix it
 - **No dependencies:** Python 3.9+ standard library and SQLite. Nothing to `pip install`.
 
 ## Deploy to Proxmox
@@ -123,6 +124,35 @@ Devices that are online at the first sync are treated as **known**. After that, 
 | UniFi device offline | Your gateway, a switch or an access point stops responding. |
 
 Vendor, hostname and VLAN details come from UniFi's classic API. don-watcher tries that API with the same key; if it isn't available, everything else still works, but the unexpected-network pattern can't run.
+
+## AdGuard Home integration
+
+Connect it from the **Network** tab with the URL you open AdGuard Home on (for example `http://192.168.1.53`, plus the port if you changed it) and your AdGuard username and password. don-watcher only reads from AdGuard.
+
+The **DNS** section of the Network tab shows:
+
+- **Overview:** queries, blocked count and percentage, average response time and whether protection is on, from AdGuard's own statistics, with a 24-hour chart.
+- **Domains:** the most blocked and most looked-up domains over the last 7 days, with how many devices asked for each.
+- **DNS by device:** lookups and blocked lookups per device for the last 24 hours and 7 days. Click a device for:
+  - its hourly chart, over 24 hours, 3 days or 7 days
+  - its top blocked and allowed domains
+  - its latest 100 queries, live from AdGuard: the rule that blocked each one, response time, and an option to show blocked only
+- **On each UniFi device's details:** its DNS count, with a link to the same view.
+
+How it works:
+
+- **Collection:** don-watcher reads AdGuard's query log each poll and keeps hourly and daily counts per device, for 7 days by default (up to 30). It doesn't keep a copy of every query.
+- **Device names:** when UniFi is connected, devices are matched by IP to their UniFi name and MAC address, so history follows a device when its DHCP address changes.
+- **Alerts:**
+  - AdGuard stops running, or protection is turned off.
+  - A device makes at least 5× its usual number of blocked lookups in an hour, and at least 300 by default. That can point to adware, malware or a misbehaving app.
+- **Optimise checks:**
+  - protection off
+  - slow DNS answers
+  - every lookup arriving from one address (your devices use the router for DNS, so AdGuard can't tell them apart)
+  - devices that never query AdGuard (hard-coded DNS or DNS-over-HTTPS skipping your filtering)
+  - devices with most of their lookups blocked
+- **Per-device stats need devices to ask AdGuard directly.** If your UniFi network hands out the router as the DNS server, set each network's DHCP DNS server to the AdGuard address.
 
 ## Optimise tab
 

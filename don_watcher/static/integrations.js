@@ -47,6 +47,24 @@ const INTEGRATIONS = {
       ['notify', 'Send notifications for network alerts', 'check'],
     ],
   },
+  adguard: {
+    title: 'AdGuard Home',
+    intro: 'See what every device looks up and what AdGuard blocks: top blocked and allowed domains, per-device history and the live query log. Get alerted if protection is turned off or a device suddenly starts hitting blocked domains.',
+    help: 'Use the address you open AdGuard Home on, e.g. <code>http://192.168.1.53</code> (add <code>:3000</code> or another port if you changed it), and the same username and password you sign in with. don-watcher only reads from AdGuard.',
+    fields: [
+      ['url', 'AdGuard Home URL', 'text', 'http://192.168.1.53'],
+      ['username', 'Username', 'text', 'admin'],
+      ['password', 'Password', 'secret', ''],
+      ['verify_tls', 'Verify the TLS certificate (only matters for an https:// URL)', 'check'],
+      ['interval', 'Poll every (sec)', 'number'],
+      ['retention_days', 'Keep per-device history for (days)', 'number'],
+      ['-', 'Alerts'],
+      ['alert_protection', 'AdGuard stops running or its protection is turned off', 'check'],
+      ['alert_spikes', 'A device suddenly makes far more blocked lookups than usual (adware, malware)', 'check'],
+      ['spike_min', '…and at least this many blocked lookups in an hour', 'number'],
+      ['notify', 'Send notifications for AdGuard alerts', 'check'],
+    ],
+  },
 };
 const LEVEL_PILL = { down: 'down', warn: 'pending', info: '', up: 'up' };
 
@@ -490,11 +508,12 @@ function clientTags(c) {
 }
 
 async function loadNetwork() {
-  const d = await api('/api/unifi');
+  const [d, dns] = await Promise.all([api('/api/unifi'), api('/api/adguard')]);
   state.unifi = d;
+  state.dns = dns;
   const el = $('#view-network');
   if (!d.integration.configured) {
-    el.innerHTML = setupCard('unifi');
+    el.innerHTML = setupCard('unifi') + dnsSection(dns);
     return;
   }
   const search = $('#net-search');
@@ -535,7 +554,8 @@ async function loadNetwork() {
       <input type="search" id="net-search" placeholder="Search name, IP, MAC, vendor…" value="${esc(state.netSearch || '')}">
     </div>
     <div class="card table-wrap"><table class="table clients" id="client-table"></table></div>
-    ${eventLog(d.events)}`;
+    ${eventLog(d.events)}
+    ${dnsSection(dns)}`;
   renderClients();
   if (focused) {
     const s = $('#net-search');
@@ -582,6 +602,7 @@ function clientForm(c) {
       ${row('Usual network', c.usual_network !== c.network ? c.usual_network : '')}${row('Via', c.uplink)}
       ${row('First seen', fmtTime(c.first_seen))}${row('Last seen', c.online ? 'online now' : fmtTime(c.last_seen))}
     </div>
+    ${dnsLink(c)}
     <label>Name in don-watcher<input name="alias" maxlength="80" value="${esc(c.alias)}" placeholder="${esc(c.name || c.hostname || 'e.g. Kids iPad')}"></label>
     <label class="check"><input type="checkbox" name="known" ${c.known ? 'checked' : ''}> Known device (approved)</label>
     <label class="check"><input type="checkbox" name="watch" ${c.watch ? 'checked' : ''}> Alert me when this device goes offline</label>
@@ -600,6 +621,11 @@ function clientForm(c) {
     refresh();
   },
   {
+    dns: async (f) => {
+      const key = $('[data-act=dns]', f).dataset.key;
+      $('#modal').close();
+      openDnsDetail(key);
+    },
     forget: async () => {
       if (!confirm('Forget this device? If it connects again it will be reported as new.')) return;
       await api(`/api/unifi/clients/${c.mac}`, 'DELETE');
@@ -607,6 +633,14 @@ function clientForm(c) {
       refresh();
     },
   });
+}
+
+function dnsLink(c) {
+  const r = (state.dns?.devices || []).find((x) => x.client === c.mac || (c.ip && x.client === c.ip));
+  if (!r) return '';
+  return `<div class="dns-link"><span>DNS in the last 24h: <strong>${r.total_24h.toLocaleString()}</strong> lookups,
+    <strong>${r.blocked_24h.toLocaleString()}</strong> blocked</span>
+    <button type="button" class="btn small" data-act="dns" data-key="${esc(r.client)}">View DNS activity</button></div>`;
 }
 
 async function networkAction(act, mac) {
@@ -632,7 +666,7 @@ async function networkAction(act, mac) {
 document.addEventListener('DOMContentLoaded', () => {
   document.addEventListener('click', (e) => {
     const type = e.target.closest('[data-int-settings]')?.dataset.intSettings;
-    if (type) integrationForm(type, (type === 'proxmox' ? state.pve : state.unifi).integration);
+    if (type) integrationForm(type, { proxmox: state.pve, unifi: state.unifi, adguard: state.dns }[type].integration);
   });
 
   $('#view-proxmox').addEventListener('click', (e) => {

@@ -13,6 +13,15 @@ from urllib.parse import parse_qs
 
 TOKEN = 'PVEAPIToken=don-watcher@pve!monitor=11111111-2222-3333-4444-555555555555'
 KEY = 'test-unifi-key'
+ADGUARD_AUTH = 'Basic ' + __import__('base64').b64encode(b'admin:adguard-test').decode()
+# (client IP, allowed domains, blocked domains, share of lookups that hit a blocked domain)
+DNS_PROFILE = [
+    ('192.168.1.20', ['apple.com', 'icloud.com', 'whatsapp.net', 'bbc.co.uk'], ['doubleclick.net', 'app-measurement.com'], 0.15),
+    ('192.168.1.10', ['synology.com', 'pool.ntp.org'], [], 0.0),
+    ('192.168.30.15', ['tuya.com', 'pool.ntp.org'], ['a.tuyaeu.com'], 0.1),
+    ('192.168.30.16', ['lgtvsdp.com', 'netflix.com'], ['lgtvcommon.com', 'smartshare.lgtvsdp.com', 'ad.lgappstv.com'], 0.6),
+    ('192.168.1.150', ['google.com', 'kali.org'], ['malware-c2.example'], 0.3),
+]
 GiB = 1024 ** 3
 
 NVME_TEXT = """SMART/Health Information (NVMe Log 0x02)
@@ -201,6 +210,12 @@ class H(BaseHTTPRequestHandler):
                 d['smart']['text'] = re.sub(rf'^{re.escape(key)}:.*$', f'{key}: {value}', d['smart']['text'], flags=re.M)
         elif action == 'disk_remove':
             S['disks'].pop(body['dev'])
+        elif action == 'dns_add':
+            now = time.time()
+            S['dns_log'][:0] = [dns_entry(now - i * 1e-5, body['ip'], body['domain'], body.get('blocked', False))
+                                for i in range(body.get('count', 1))]
+        elif action == 'dns_protection':
+            S['dns_protection'] = body['on']
         elif action == 'reset':
             S.clear()
             S.update(copy.deepcopy(INITIAL))
@@ -208,6 +223,8 @@ class H(BaseHTTPRequestHandler):
 
     def do_GET(self):
         p = self.path.split('?')[0]
+        if p.startswith('/control/'):
+            return self.adguard(p[len('/control'):], parse_qs(self.path.partition('?')[2]))
         if p.startswith('/api2/json'):
             if self.headers.get('Authorization') != TOKEN:
                 return self.send({'data': None}, 401)
@@ -294,10 +311,77 @@ class H(BaseHTTPRequestHandler):
         return self.send({'error': 'not found'}, 404)
 
 
+def _adguard(self, p, q):
+    if self.headers.get('Authorization') != ADGUARD_AUTH:
+        self.send_response(401)
+        self.send_header('Content-Length', '0')
+        self.end_headers()
+        return
+    log = S.get('dns_log', [])
+    if p == '/status':
+        return self.send({'version': 'v0.107.62', 'running': True, 'protection_enabled': S.get('dns_protection', True),
+                          'dns_addresses': ['192.168.1.53'], 'dns_port': 53, 'http_port': 80})
+    if p == '/stats':
+        blocked = [e for e in log if e['reason'].startswith('Filtered')]
+        count = lambda items, key: [{k: v} for k, v in sorted(  # noqa: E731
+            __import__('collections').Counter(key(e) for e in items).items(), key=lambda x: -x[1])][:10]
+        return self.send({'time_units': 'hours', 'num_dns_queries': len(log) * 40, 'num_blocked_filtering': len(blocked) * 40,
+                          'num_replaced_safebrowsing': 3, 'num_replaced_parental': 0, 'avg_processing_time': 0.0142,
+                          'dns_queries': [800 + (i * 37) % 300 for i in range(24)],
+                          'blocked_filtering': [120 + (i * 17) % 90 for i in range(24)],
+                          'top_queried_domains': count(log, lambda e: e['question']['name']),
+                          'top_blocked_domains': count(blocked, lambda e: e['question']['name']),
+                          'top_clients': count(log, lambda e: e['client']),
+                          'top_upstreams_responses': [{'https://dns.quad9.net:443/dns-query': len(log) - len(blocked)}]})
+    if p == '/querylog':
+        limit = int((q.get('limit') or ['500'])[0])
+        items = log
+        if q.get('older_than'):
+            cutoff = next((e['ts'] for e in log if e['time'] == q['older_than'][0]), None)
+            items = [e for e in items if cutoff is not None and e['ts'] < cutoff]
+        if q.get('search'):
+            term = q['search'][0]
+            items = [e for e in items if e['client'] == term or term in e['question']['name']]
+        if (q.get('response_status') or ['all'])[0] == 'filtered':
+            items = [e for e in items if e['reason'].startswith('Filtered')]
+        page = items[:limit]
+        return self.send({'data': [{k: v for k, v in e.items() if k != 'ts'} for e in page],
+                          'oldest': page[-1]['time'] if page else ''})
+    return self.send({'message': 'not found'}, 404)
+
+
+H.adguard = _adguard
+
+
+def dns_time(t):
+    """AdGuard-style RFC 3339 timestamp with nanoseconds."""
+    return time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(t)) + f'.{int((t % 1) * 1e9):09d}Z'
+
+
+def dns_entry(t, ip, domain, blocked):
+    return {'ts': t, 'time': dns_time(t), 'client': ip, 'client_info': {'name': '', 'whois': {}},
+            'question': {'class': 'IN', 'name': domain, 'type': 'A'}, 'reason': 'FilteredBlackList' if blocked else
+            'NotFilteredNotFound', 'rules': [{'filter_list_id': 1, 'text': f'||{domain}^'}] if blocked else [],
+            'status': 'NOERROR', 'upstream': '' if blocked else 'https://dns.quad9.net:443/dns-query',
+            'elapsedMs': '0.4' if blocked else '18.2', 'cached': False}
+
+
+def dns_seed(now, count=600, step=20):
+    out = []
+    for i in range(count):
+        ip, allowed, blocked, rate = DNS_PROFILE[i % len(DNS_PROFILE)]
+        is_blocked = bool(blocked) and (i // len(DNS_PROFILE)) % 100 < rate * 100
+        pool = blocked if is_blocked else allowed
+        out.append(dns_entry(now - i * step - 0.123, ip, pool[i % len(pool)], is_blocked))
+    return out
+
+
 def start(port=0):
     """Serve in a background thread with fresh state; returns the base URL. port=0 picks a free port."""
     S.clear()
     S.update(copy.deepcopy(INITIAL))
+    S['dns_log'] = dns_seed(time.time())
+    S['dns_protection'] = True
     srv = ThreadingHTTPServer(('127.0.0.1', port), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return f'http://127.0.0.1:{srv.server_address[1]}'

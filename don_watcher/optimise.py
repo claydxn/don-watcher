@@ -10,12 +10,13 @@ import time
 from collections import defaultdict
 from ipaddress import ip_address
 
-from . import proxmox, unifi
+from . import adguard, proxmox, unifi
 from .integrations import load_survey
 
 AREAS = {
     'compute': 'Compute', 'storage': 'Storage', 'disks': 'Physical disks', 'backups': 'Backups',
-    'network': 'Network & VLANs', 'wifi': 'Wi-Fi', 'devices': 'UniFi devices', 'monitoring': 'Monitoring',
+    'network': 'Network & VLANs', 'wifi': 'Wi-Fi', 'devices': 'UniFi devices', 'dns': 'DNS & filtering',
+    'monitoring': 'Monitoring',
 }
 SEVERITY = {'critical': 0, 'warn': 1, 'tip': 2}
 PENALTY = {'critical': 20, 'warn': 7, 'tip': 2}
@@ -783,9 +784,62 @@ def analyse_unifi(rep, db, survey, now):
                     'injector for the hungriest one.', sid)
 
 
+# ---------------------------------------------------------------- AdGuard Home
+
+def analyse_dns(rep, db, survey, unifi_on, now):
+    if survey is None:
+        return
+    if survey.get('protection') is False:
+        rep.add('dns', 'warn', 'dns-protection', 'AdGuard protection is turned off',
+                'Lookups are answered without filtering, so ads, trackers and known malicious domains get through.',
+                'AdGuard Home dashboard → Enable protection. If it was paused on purpose, AdGuard can pause for a '
+                'set time instead of indefinitely.')
+    if (survey.get('avg_ms') or 0) >= 100:
+        rep.add('dns', 'tip', 'dns-slow', f'DNS answers take {survey["avg_ms"]:.0f} ms on average',
+                'Every page load waits on DNS first; under about 30 ms feels instant.',
+                'AdGuard Home → Settings → DNS settings: choose “Parallel requests” for upstreams, make sure the '
+                'cache is on (4 MB or more, with optimistic caching), and prefer an upstream close to you.')
+    hour = int(now // 3600)
+    rows = db.all('SELECT client, SUM(total) AS total, SUM(blocked) AS blocked FROM dns_hourly WHERE hour > ? '
+                  'GROUP BY client', (hour - 24,))
+    if not rows:
+        return
+    total = sum(r['total'] for r in rows) or 1
+    busiest = max(rows, key=lambda r: r['total'])
+    online = db.all('SELECT * FROM unifi_clients WHERE online=1') if unifi_on else []
+    if len(rows) <= 2 and busiest['total'] >= 0.9 * total and len(online) >= 5:
+        rep.add('dns', 'tip', 'dns-one-client', 'AdGuard sees all lookups as coming from one device',
+                f'{adguard.device_name(db, busiest["client"])} makes {100 * busiest["total"] / total:.0f}% of queries. '
+                'Usually your devices ask the router for DNS and the router forwards to AdGuard, so per-device '
+                'stats and blocking rules can’t tell them apart.',
+                'In UniFi, Settings → Networks → each network → DHCP DNS server: set it to the AdGuard address so '
+                'devices query AdGuard directly. Keep the router’s own upstream pointed at AdGuard too.')
+        return
+    if len(rows) >= 3 and online:
+        seen = {r['client'] for r in rows}
+        known_ips = {r['ip'] for r in db.all('SELECT ip FROM dns_clients WHERE last_seen > ?', (now - DAY,))}
+        silent = [c for c in online if c['mac'] not in seen and c['ip'] not in seen and c['ip'] not in known_ips
+                  and (c['connected_at'] or now) < now - 2 * 3600]
+        if silent:
+            rep.add('dns', 'tip', 'dns-bypass', f'{plural(len(silent), "device")} never asked AdGuard for anything today',
+                    listing(c['alias'] or c['name'] or c['hostname'] or c['vendor'] or c['mac'] for c in silent)
+                    + '. They may use a hard-coded DNS server (Google and Amazon devices often use 8.8.8.8) or '
+                    'DNS-over-HTTPS, which skips your filtering.',
+                    'In UniFi, add a firewall or NAT rule that redirects outbound port 53 to AdGuard (or blocks it), '
+                    'and turn on AdGuard’s blocked service list for public DoH providers if you want to stop DoH too.')
+    heavy = [r for r in rows if r['total'] >= 500 and r['blocked'] >= 0.4 * r['total']]
+    if heavy:
+        rep.add('dns', 'tip', 'dns-heavy-blocked', f'{plural(len(heavy), "device")} with most lookups blocked',
+                listing(f"{adguard.device_name(db, r['client'])} ({100 * r['blocked'] / r['total']:.0f}% of "
+                        f"{r['total']:,})" for r in heavy) + ' in the last 24 hours. Usually smart TVs and apps '
+                'retrying blocked trackers, but it is worth a look.',
+                'Open the device in the Network tab’s DNS section to see what it keeps trying to reach. If something '
+                'useful breaks, allow just that domain in AdGuard.')
+
+
 # ---------------------------------------------------------------- don-watcher itself
 
-def analyse_monitoring(rep, db, pve_cfg, unifi_cfg, now):
+def analyse_monitoring(rep, db, pve_cfg, unifi_cfg, adguard_cfg, now):
     monitors = db.all('SELECT * FROM monitors')
     notifiers = db.all('SELECT * FROM notifiers WHERE enabled=1')
     if not notifiers:
@@ -803,7 +857,8 @@ def analyse_monitoring(rep, db, pve_cfg, unifi_cfg, now):
                 listing(m['name'] for m in down) + '.', 'Fix them, or pause or delete monitors for things you have '
                 'retired, so real outages stand out.')
     targets = ' '.join(f"{m['target']}" for m in monitors).lower()
-    for cfg, label, fid in ((pve_cfg, 'Proxmox web UI', 'mon-pve'), (unifi_cfg, 'UniFi gateway', 'mon-unifi')):
+    for cfg, label, fid in ((pve_cfg, 'Proxmox web UI', 'mon-pve'), (unifi_cfg, 'UniFi gateway', 'mon-unifi'),
+                            (adguard_cfg, 'AdGuard Home dashboard', 'mon-adguard')):
         if not cfg or not cfg.get('url'):
             continue
         host = re.sub(r'^\w+://', '', cfg['url']).split('/')[0].split(':')[0].lower()
@@ -819,6 +874,10 @@ def analyse_monitoring(rep, db, pve_cfg, unifi_cfg, now):
     if not unifi_cfg:
         rep.add('monitoring', 'tip', 'connect-unifi', 'Connect UniFi for network, VLAN and Wi-Fi advice',
                 'The network and wireless advice needs the UniFi integration.', 'Network tab → Connect UniFi Network.')
+    if not adguard_cfg:
+        rep.add('monitoring', 'tip', 'connect-adguard', 'Connect AdGuard Home for DNS advice',
+                'Per-device DNS activity and the DNS checks need the AdGuard Home integration.',
+                'Network tab → Connect AdGuard Home.')
 
 
 # ---------------------------------------------------------------- entry point
@@ -830,6 +889,8 @@ def build(db):
     unifi_cfg = integration_cfg(db, 'unifi', unifi)
     pve_survey, pve_at = load_survey(db, 'proxmox')
     unifi_survey, unifi_at = load_survey(db, 'unifi')
+    adguard_cfg = integration_cfg(db, 'adguard', adguard)
+    dns_survey, _ = load_survey(db, 'adguard')
 
     if pve_cfg:
         series, res = analyse_compute(rep, db, pve_cfg, now)
@@ -838,7 +899,9 @@ def build(db):
         analyse_disks(rep, db, now)
     if unifi_cfg:
         analyse_unifi(rep, db, unifi_survey, now)
-    analyse_monitoring(rep, db, pve_cfg, unifi_cfg, now)
+    if adguard_cfg:
+        analyse_dns(rep, db, dns_survey, bool(unifi_cfg), now)
+    analyse_monitoring(rep, db, pve_cfg, unifi_cfg, adguard_cfg, now)
 
     hidden = {r['id']: r for r in db.all('SELECT * FROM opt_dismissed') if r['until'] is None or r['until'] > now}
     for f in rep.items:

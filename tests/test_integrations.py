@@ -15,9 +15,9 @@ sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
 import mock_apis  # noqa: E402
-from don_watcher import optimise, proxmox, proxmox_disks, unifi  # noqa: E402
+from don_watcher import adguard, optimise, proxmox, proxmox_disks, unifi  # noqa: E402
 from don_watcher.db import DB  # noqa: E402
-from don_watcher.integrations import Alerter, IntegrationError, clean_config, save_config  # noqa: E402
+from don_watcher.integrations import Alerter, IntegrationError, clean_config, load_survey, save_config  # noqa: E402
 
 MOCK = mock_apis.start()
 db = DB(os.path.join(tempfile.mkdtemp(), 't.db'))
@@ -257,5 +257,60 @@ check('dismissed finding is marked and stops counting', next(f for f in r2['find
       and r2['score'] >= before)
 optimise.restore(db, 'stopped-guests')
 check('restored finding counts again', not next(f for f in optimise.build(db)['findings'] if f['id'] == 'stopped-guests')['dismissed'])
+
+# ---------------- AdGuard Home ----------------
+mock('client_update', mac='aa:bb:cc:00:00:04', set={'ip': '192.168.30.16'})  # moved by the UniFi tests
+unifi.poll(uctx)
+acfg = clean_config(adguard, {'url': MOCK, 'username': 'admin', 'password': 'adguard-test'}, {})
+print(adguard.test(acfg))
+try:
+    adguard.test(dict(acfg, password='wrong'))
+    check('bad AdGuard password rejected', False)
+except IntegrationError as e:
+    check(f'bad AdGuard password rejected ({e})', '401' in str(e))
+actx = types.SimpleNamespace(db=db, cfg=acfg, alert=Alerter(db, 'adguard', 'AdGuard', send=False), state={})
+adguard.poll(actx)
+dns_total = lambda: db.one('SELECT SUM(total) AS n FROM dns_hourly')['n']  # noqa: E731
+check('whole query log read across pages (600 queries)', dns_total() == 600)
+keys = {r['client'] for r in db.all('SELECT DISTINCT client FROM dns_hourly')}
+check('IP mapped to the UniFi MAC for known devices', 'aa:bb:cc:00:00:01' in keys and '192.168.1.20' not in keys)
+check('unknown-to-UniFi client kept by IP', '192.168.1.150' in keys)
+tv = db.one("SELECT SUM(total) AS t, SUM(blocked) AS b FROM dns_hourly WHERE client='aa:bb:cc:00:00:04'")
+check('TV mostly blocked lookups', tv['b'] > 0.5 * tv['t'])
+check('per-domain counts kept', db.one("SELECT SUM(blocked) AS b FROM dns_domains WHERE domain='lgtvcommon.com'")['b'] > 0)
+check('device named from UniFi', adguard.device_name(db, 'aa:bb:cc:00:00:01') == 'Phone')
+adguard.poll(actx)
+check('second poll adds nothing new', dns_total() == 600)
+mock('dns_add', ip='192.168.1.20', domain='example.org', count=5)
+adguard.poll(actx)
+check('only new queries are added', dns_total() == 605)
+nas_before = db.one("SELECT SUM(total) AS n FROM dns_hourly WHERE client='aa:bb:cc:00:00:02'")['n']
+db.run('INSERT INTO dns_hourly(client, hour, total, blocked) VALUES(?, ?, 7, 1)', ('192.168.1.10', int(time.time() // 3600) - 3))
+db.run('INSERT INTO dns_clients(client, ip, name, last_seen) VALUES(?, ?, ?, ?)', ('192.168.1.10', '192.168.1.10', '', time.time()))
+adguard.poll(actx)
+check('history kept under an IP merges into the MAC', db.one("SELECT SUM(total) AS n FROM dns_hourly WHERE client='aa:bb:cc:00:00:02'")['n']
+      == nas_before + 7 and not db.one("SELECT 1 FROM dns_hourly WHERE client='192.168.1.10'"))
+survey, _ = load_survey(db, 'adguard')
+check('overall stats stored', survey['queries'] > 0 and survey['top_blocked'] and survey['avg_ms'] == 14.2)
+mock('dns_protection', on=False)
+adguard.poll(actx)
+check('protection off raises an alert', 'protection' in active('adguard'))
+mock('dns_protection', on=True)
+adguard.poll(actx)
+check('protection back on clears it', 'protection' not in active('adguard'))
+hour = int(time.time() // 3600) - 1
+for h in range(hour - 48, hour):
+    db.run('INSERT INTO dns_hourly(client, hour, total, blocked) VALUES(?, ?, 50, 2)', ('192.168.1.77', h))
+db.run('INSERT INTO dns_hourly(client, hour, total, blocked) VALUES(?, ?, 500, 450)', ('192.168.1.77', hour))
+actx.state.pop('spike_hour', None)
+adguard.check_spikes(actx, time.time())
+check('burst of blocked lookups raises an event', any('450 blocked DNS lookups' in e for e in events('adguard', 0)))
+mock('dns_add', ip='192.168.30.16', domain='lgtvcommon.com', blocked=True, count=500)  # a chatty smart TV
+adguard.poll(actx)
+save_config(db, 'adguard', acfg)
+ids = {f['id']: f for f in optimise.build(db)['findings']}
+check('Optimise: devices with most lookups blocked', 'dns-heavy-blocked' in ids and 'Living room TV' in ids['dns-heavy-blocked']['detail'])
+check('Optimise: devices that never query AdGuard', 'dns-bypass' in ids and 'reolink' in ids['dns-bypass']['detail'])
+check('Optimise: no single-client warning when devices are distinct', 'dns-one-client' not in ids)
 print('\nFAILED:' if fails else '\nALL PASSED', fails)
 sys.exit(1 if fails else 0)

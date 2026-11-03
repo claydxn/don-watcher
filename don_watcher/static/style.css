@@ -391,3 +391,23 @@ details summary { cursor: pointer; margin: 10px 0 6px; }
   .area-score { font-size: 16px; min-width: 26px; }
   .finding-head .tag { display: none; }
 }
+
+/* DNS (AdGuard) */
+.dns-block { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--border); }
+.dns-bars .bar-all, .legend i.bar-all { fill: color-mix(in srgb, var(--accent) 55%, transparent); background: color-mix(in srgb, var(--accent) 55%, transparent); }
+.dns-bars .bar-blocked, .legend i.bar-blocked { fill: var(--down); background: var(--down); }
+.legend i.bar-all, .legend i.bar-blocked { height: 8px; width: 8px; }
+.card.chart.pad { padding: 10px 12px 4px; }
+.dns-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.domain-list { padding: 6px 0; }
+.domain-row { position: relative; display: flex; gap: 10px; justify-content: space-between; align-items: center;
+  padding: 5px 14px; font-size: 13px; }
+.domain-bar { position: absolute; left: 0; top: 2px; bottom: 2px; border-radius: 0 6px 6px 0;
+  background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.domain-bar.blocked { background: color-mix(in srgb, var(--down) 16%, transparent); }
+.domain-name { position: relative; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.domain-row .muted { position: relative; }
+.dns-link { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  background: var(--surface-2); border-radius: 10px; padding: 10px 12px; margin: 10px 0; font-size: 13px; }
+.table.dns-log td { padding-top: 6px; padding-bottom: 6px; font-size: 13px; }
+@media (max-width: 700px) { .dns-cols { grid-template-columns: 1fr; } }

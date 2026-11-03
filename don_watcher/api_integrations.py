@@ -1,17 +1,19 @@
-"""API routes for the Proxmox and UniFi integrations (imported by web.py to register them)."""
+"""API routes for the Proxmox, UniFi and AdGuard integrations (imported by web.py to register them)."""
 import json
 import time
+from urllib.parse import quote
 
-from . import checks, integrations, optimise, proxmox_disks
+from . import adguard, checks, integrations, optimise, proxmox_disks
 from .integrations import IntegrationError, resolve_alerts
 from .web import ApiError, as_int, flag, route
 
-TYPES = r'(proxmox|unifi)'
+TYPES = r'(proxmox|unifi|adguard)'
 RID = r'((?:node|lxc|qemu|storage)/[\w./-]+)'
 DISK = r'(disk/[\w.-]+/[\w.-]+)'
 MAC = r'([0-9a-f]{2}(?::[0-9a-f]{2}){5})'
-DATA_TABLES = {'proxmox': ('pve_resources', 'pve_metrics', 'pve_disks'), 'unifi': ('unifi_clients', 'unifi_devices')}
-STATE_SETTINGS = {'proxmox': ('pve_last_task',), 'unifi': ('unifi_baselined',)}
+DATA_TABLES = {'proxmox': ('pve_resources', 'pve_metrics', 'pve_disks'), 'unifi': ('unifi_clients', 'unifi_devices'),
+               'adguard': ('dns_hourly', 'dns_domains', 'dns_clients')}
+STATE_SETTINGS = {'proxmox': ('pve_last_task',), 'unifi': ('unifi_baselined',), 'adguard': ('adguard_last',)}
 
 
 def saved_config(req, itype):
@@ -191,6 +193,75 @@ def api_unifi_forget(req, mac):
 @route('POST', r'/api/unifi/approve-all')
 def api_unifi_approve_all(req):
     req.db.run('UPDATE unifi_clients SET known=1')
+
+
+# -- AdGuard Home ----------------------------------------------------------
+
+DNS_CLIENT = r'([0-9a-fA-F:.]{2,45})'
+
+
+def dns_devices(db, since_hour, day_hour):
+    """Per-device totals for the last 24 h and the whole retention window, with names."""
+    rows = db.all('SELECT client, SUM(total) AS total, SUM(blocked) AS blocked, '
+                  'SUM(CASE WHEN hour >= ? THEN total ELSE 0 END) AS total_24h, '
+                  'SUM(CASE WHEN hour >= ? THEN blocked ELSE 0 END) AS blocked_24h, MAX(hour) AS last_hour '
+                  'FROM dns_hourly WHERE hour >= ? GROUP BY client ORDER BY total_24h DESC, total DESC',
+                  (day_hour, day_hour, since_hour))
+    info = {r['client']: r for r in db.all('SELECT * FROM dns_clients')}
+    for r in rows:
+        c = info.get(r['client']) or {}
+        r['name'] = adguard.device_name(db, r['client'])
+        r['ip'] = c.get('ip') or ''
+        r['last_seen'] = c.get('last_seen')
+        r['unifi'] = ':' in r['client'] and len(r['client']) == 17
+    return rows
+
+
+@route('GET', r'/api/adguard')
+def api_adguard(req):
+    now = time.time()
+    hour = int(now // 3600)
+    survey, _ = integrations.load_survey(req.db, 'adguard')
+    devices = dns_devices(req.db, hour - 30 * 24, hour - 23)
+    day = int(now // 86400) - 6
+    top = lambda blocked: req.db.all(  # noqa: E731
+        f"SELECT domain, SUM({'blocked' if blocked else 'total - blocked'}) AS n, COUNT(DISTINCT client) AS clients "
+        'FROM dns_domains WHERE day >= ? GROUP BY domain HAVING n > 0 ORDER BY n DESC LIMIT 15', (day,))
+    return {'integration': info(req, 'adguard'), 'stats': survey, 'devices': devices,
+            'top_blocked': top(True), 'top_allowed': top(False), 'now': now, **alert_feed(req.db, 'adguard')}
+
+
+@route('GET', rf'/api/adguard/clients/{DNS_CLIENT}')
+def api_adguard_client(req, key):
+    now = time.time()
+    hours = as_int(req.query.get('hours'), 1, 24 * 30, 24 * 7)
+    first = int(now // 3600) - hours + 1
+    series = req.db.all('SELECT hour, total, blocked FROM dns_hourly WHERE client=? AND hour >= ? ORDER BY hour',
+                        (key, first))
+    day = int((now - hours * 3600) // 86400)
+    domains = lambda blocked: req.db.all(  # noqa: E731
+        f"SELECT domain, SUM({'blocked' if blocked else 'total - blocked'}) AS n, MAX(last_seen) AS last_seen "
+        'FROM dns_domains WHERE client=? AND day >= ? GROUP BY domain HAVING n > 0 ORDER BY n DESC LIMIT 25', (key, day))
+    c = req.db.one('SELECT * FROM dns_clients WHERE client=?', (key,)) or {}
+    return {'client': key, 'name': adguard.device_name(req.db, key), 'ip': c.get('ip') or '',
+            'adguard_name': c.get('name') or '', 'hours': hours, 'first_hour': first, 'series': series,
+            'blocked': domains(True), 'allowed': domains(False)}
+
+
+@route('GET', rf'/api/adguard/clients/{DNS_CLIENT}/log')
+def api_adguard_client_log(req, key):
+    """Live recent queries for one device, straight from AdGuard's query log."""
+    row = req.db.one('SELECT * FROM integrations WHERE type=?', ('adguard',))
+    if not row:
+        raise ApiError(404, 'AdGuard is not connected')
+    c = req.db.one('SELECT ip FROM dns_clients WHERE client=?', (key,))
+    ip = (c or {}).get('ip') or key
+    status = '&response_status=filtered' if req.query.get('blocked') else ''
+    try:
+        r = adguard.Client(req.integrations.merged(row)).get(f'/querylog?limit=100&search={quote(ip)}{status}', timeout=20)
+    except IntegrationError as e:
+        raise ApiError(502, str(e))
+    return {'ip': ip, 'entries': [adguard.entry(e) for e in (r or {}).get('data') or [] if e.get('client') == ip]}
 
 
 # -- Optimise -------------------------------------------------------------

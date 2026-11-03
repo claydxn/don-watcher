@@ -29,7 +29,7 @@ class IntegrationError(Exception):
 
 
 class HttpError(IntegrationError):
-    HINTS = {401: 'authentication failed - check the API token / key',
+    HINTS = {401: 'authentication failed - check the API token, key or password',
              403: 'permission denied for this token',
              404: 'endpoint not found',
              500: 'server error',

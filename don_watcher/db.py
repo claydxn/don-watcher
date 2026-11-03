@@ -191,6 +191,32 @@ CREATE TABLE IF NOT EXISTS unifi_devices (
     updated REAL
 );
 
+-- AdGuard Home query log, rolled up. client is a UniFi MAC when the IP maps to one, otherwise the IP.
+CREATE TABLE IF NOT EXISTS dns_hourly (
+    client  TEXT NOT NULL,
+    hour    INTEGER NOT NULL,           -- unix time // 3600
+    total   INTEGER NOT NULL DEFAULT 0,
+    blocked INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (client, hour)
+);
+CREATE INDEX IF NOT EXISTS dns_hourly_hour ON dns_hourly(hour);
+CREATE TABLE IF NOT EXISTS dns_domains (
+    client    TEXT NOT NULL,
+    day       INTEGER NOT NULL,         -- unix time // 86400
+    domain    TEXT NOT NULL,
+    total     INTEGER NOT NULL DEFAULT 0,
+    blocked   INTEGER NOT NULL DEFAULT 0,
+    last_seen REAL,
+    PRIMARY KEY (client, day, domain)
+);
+CREATE INDEX IF NOT EXISTS dns_domains_day ON dns_domains(day);
+CREATE TABLE IF NOT EXISTS dns_clients (
+    client    TEXT PRIMARY KEY,
+    ip        TEXT,
+    name      TEXT NOT NULL DEFAULT '',
+    last_seen REAL
+);
+
 -- Slow-changing facts gathered by the integrations for the Optimise tab, one JSON blob per source.
 CREATE TABLE IF NOT EXISTS surveys (
     source  TEXT PRIMARY KEY,

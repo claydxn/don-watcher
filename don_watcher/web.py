@@ -8,7 +8,7 @@ import time
 from collections import defaultdict
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from . import __version__, auth, checks, notify
 
@@ -99,8 +99,9 @@ class Handler(BaseHTTPRequestHandler):
             if method == 'GET':
                 return self._static(url.path)
             return self._json({'error': 'Method not allowed'}, 405)
+        path = unquote(url.path)   # route parameters such as MAC addresses arrive URL-encoded
         for m, rx, fn, public in ROUTES:
-            match = rx.fullmatch(url.path)
+            match = rx.fullmatch(path)
             if not match or m != method:
                 continue
             try:

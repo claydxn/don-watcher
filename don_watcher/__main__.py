@@ -15,10 +15,10 @@ import os
 import secrets
 import sys
 
-from . import auth, integrations, proxmox, unifi
+from . import adguard, auth, integrations, proxmox, unifi
 from .db import DB
 
-MODULES = {'proxmox': proxmox, 'unifi': unifi}
+MODULES = {'proxmox': proxmox, 'unifi': unifi, 'adguard': adguard}
 
 
 def main():
