@@ -9,7 +9,7 @@ import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, unquote
 
 TOKEN = 'PVEAPIToken=don-watcher@pve!monitor=11111111-2222-3333-4444-555555555555'
 KEY = 'test-unifi-key'
@@ -162,8 +162,14 @@ INITIAL = {
     ],
     'lvmthin': [dict(lv='data', vg='pve', lv_size=350 * GiB, used=120 * GiB, metadata_size=1 * GiB,
                      metadata_used=0.8 * GiB)],
-    'backup_storages': [dict(storage='local', type='dir', shared=0, active=1)],
+    # Backups go nightly to a USB drive. Like a real PVEAuditor token, the mock hides backup files from storage
+    # listings unless backup_files_visible is set; the history is in the vzdump task logs instead.
+    'backup_storages': [dict(storage='usb-backup', type='dir', shared=0, active=1)],
+    'storage_config': [dict(storage='local', type='dir', path='/var/lib/vz', content='iso,vztmpl'),
+                       dict(storage='usb-backup', type='dir', path='/mnt/usb-backup', content='backup', is_mountpoint='1')],
+    'backup_files_visible': False,
     'backups': [dict(vmid=101, age_days=1), dict(vmid=103, age_days=1), dict(vmid=200, age_days=12)],
+    'log_fetches': 0,
     'backup_jobs': [dict(id='backup-a1b2', enabled=1, schedule='02:00', all=0)],
     'not_backed_up': [102, 104],
     'clients': [
@@ -288,11 +294,22 @@ class H(BaseHTTPRequestHandler):
                 return self.send({'data': S['lvmthin']})
             if p == '/nodes/pve/storage':
                 return self.send({'data': S['backup_storages']})
-            if p == '/nodes/pve/storage/local/content':
+            if p == '/nodes/pve/storage/usb-backup/content':
                 now = time.time()
-                return self.send({'data': [dict(volid=f"local:backup/vzdump-{b['vmid']}.tar.zst", vmid=b['vmid'],
+                return self.send({'data': [dict(volid=f"usb-backup:backup/vzdump-{b['vmid']}.tar.zst", vmid=b['vmid'],
                                                 ctime=int(now - b['age_days'] * 86400), size=2 * GiB, format='tar.zst')
-                                           for b in S['backups']]})
+                                           for b in S['backups']] if S['backup_files_visible'] else []})
+            if p == '/storage':
+                return self.send({'data': S['storage_config']})
+            if p == '/nodes/pve/tasks':
+                return self.send({'data': [{k: v for k, v in t.items() if k != 'log'} for t in backup_tasks()]})
+            m = re.fullmatch(r'/nodes/pve/tasks/(.+)/log', p)
+            if m:
+                S['log_fetches'] += 1
+                upid = unquote(m[1])
+                t = next((t for t in backup_tasks() if t['upid'] == upid), None)
+                return self.send({'data': [{'n': i + 1, 't': line} for i, line in enumerate(t['log'])]} if t
+                                 else {'data': None}, 200 if t else 404)
             if p == '/cluster/backup':
                 return self.send({'data': S['backup_jobs']})
             if p == '/cluster/backup-info/not-backed-up':
@@ -383,6 +400,28 @@ def _adguard(self, p, q):
 
 
 H.adguard = _adguard
+
+
+def backup_tasks():
+    """Nightly vzdump jobs for the last 14 nights, built from S['backups'] ages; guest 201 always fails."""
+    day = int(time.time() // 86400)
+    tasks = []
+    for n in range(1, 15):
+        end = (day - n) * 86400 + 2 * 3600 + 300
+        lines = ['INFO: starting new backup job: vzdump 101 103 200 201 --mode snapshot --storage usb-backup --compress zstd']
+        for vmid in (101, 103, 200, 201):
+            lines.append(f'INFO: Starting Backup of VM {vmid} ({"qemu" if vmid >= 200 else "lxc"})')
+            ok = any(b['vmid'] == vmid and n >= b['age_days'] for b in S['backups'])
+            if ok:
+                lines += ['INFO: archive file size: 1.2GB', f'INFO: Finished Backup of VM {vmid} (00:00:42)']
+            else:
+                lines.append(f'ERROR: Backup of VM {vmid} failed - no space left on device' if vmid == 201 else
+                             f'INFO: Skipping VM {vmid}: not due')
+        lines.append('INFO: Backup job finished with errors')
+        tasks.append({'upid': f'UPID:pve:00001234:00005678:{end:08X}:vzdump::root@pam:', 'node': 'pve', 'type': 'vzdump',
+                      'id': '', 'user': 'root@pam', 'starttime': end - 300, 'endtime': end, 'status': 'job errors',
+                      'log': lines})
+    return tasks
 
 
 def dns_time(t):

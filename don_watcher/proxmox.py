@@ -4,7 +4,7 @@ import time
 from urllib.parse import quote
 
 from . import proxmox_disks, proxmox_survey
-from .integrations import IntegrationError, http_json, resolve_alerts, save_survey
+from .integrations import IntegrationError, http_json, load_survey, resolve_alerts, save_survey
 from .notify import fmt_duration
 
 LABEL = 'Proxmox'
@@ -189,7 +189,7 @@ def poll(ctx):
     if now - st.get('survey_at', 0) >= proxmox_survey.SURVEY_REFRESH:
         st['survey_at'] = now
         online = [r['node'] for r in rows if r['kind'] == 'node' and r['status'] == 'online']
-        save_survey(db, 'proxmox', proxmox_survey.collect(c, online, now))
+        save_survey(db, 'proxmox', proxmox_survey.collect(c, online, now, load_survey(db, 'proxmox')[0]))
     return {'version': st.get('version'), 'disk_error': st.get('disk_error') if cfg['disks'] else None}
 
 

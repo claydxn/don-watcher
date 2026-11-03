@@ -196,10 +196,11 @@ Each area checks:
 - **Backups:**
   - No scheduled jobs.
   - Guests outside every job.
-  - Guests in a job but never backed up.
+  - Guests in a job but never backed up, with the reason the last attempt failed.
   - No backup in over a week.
   - Recent failures.
-  - Backups kept only on the host's own disks.
+  - Backups kept only on the host's system disk. A drive attached to the host (like a USB disk mounted as backup storage) gets a gentler reminder to keep an off-site copy.
+  - **Where backup times come from:** Proxmox hides backup files from a read-only token unless it also has `VM.Backup` and `Datastore.AllocateSpace`, and those rights would let it create backups and use storage space. So don-watcher reads the last successful backup of each guest from Proxmox's backup task history, which the read-only token can see.
 - **Network & VLANs:**
   - A single flat network.
   - IoT devices and IP cameras on your main network.

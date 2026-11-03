@@ -154,12 +154,14 @@ function tables(d, area) {
   }
   if (show('backups')) {
     const now = Date.now() / 1000;
-    out.push(section('Backups', '', ['Guest', 'Last backup', '~Copies', '~Where', 'In a job'],
+    const fromTasks = t.backups.some((b) => b.source === 'task log');
+    out.push(section('Backups', fromTasks ? 'last successful backup from Proxmox’s backup task history' : '',
+      ['Guest', 'Last backup', fromTasks ? '~Size' : '~Copies', '~Where', 'In a job'],
       t.backups.map((b) => {
         const age = b.last ? (now - b.last) / 86400 : null;
         return `<tr><td><strong>${esc(b.label)}</strong></td>
           <td class="${age == null ? 'text-bad' : age > 8 ? 'text-warn' : ''}">${age == null ? 'Never' : `${fmtDur(now - b.last)} ago`}</td>
-          ${td(b.count ? `${b.count} · ${fmtSize(b.size)}` : '—', true)}${td(esc(b.storage || '—'), true)}
+          ${td(b.count ? `${b.count} · ${fmtSize(b.size)}` : b.size_text ? esc(b.size_text) : '—', true)}${td(esc(b.storage || '—'), true)}
           <td>${b.covered == null ? '—' : b.covered ? 'Yes' : '<span class="text-warn">No</span>'}</td></tr>`;
       })));
   }

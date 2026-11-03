@@ -15,9 +15,9 @@ sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
 import mock_apis  # noqa: E402
-from don_watcher import adguard, optimise, proxmox, proxmox_disks, unifi  # noqa: E402
+from don_watcher import adguard, optimise, proxmox, proxmox_disks, proxmox_survey, unifi  # noqa: E402
 from don_watcher.db import DB  # noqa: E402
-from don_watcher.integrations import Alerter, IntegrationError, clean_config, load_survey, save_config  # noqa: E402
+from don_watcher.integrations import Alerter, IntegrationError, clean_config, load_survey, save_config, save_survey  # noqa: E402
 
 MOCK = mock_apis.start()
 db = DB(os.path.join(tempfile.mkdtemp(), 't.db'))
@@ -232,7 +232,28 @@ check('LVM-thin metadata nearly full', 'thin:pve:pve/data:meta' in ids)
 check('guests outside backup jobs', 'backup-uncovered' in ids and 'don-watcher' in ids['backup-uncovered']['detail'])
 check('stale backup (12 days)', 'backup-stale' in ids and 'homeassistant' in ids['backup-stale']['detail'])
 check('in a job but never backed up', 'backup-never' in ids and 'windows' in ids['backup-never']['detail'])
-check('backups only on the host', 'backup-local' in ids)
+check('USB backup drive seen as attached, not the system disk', 'backup-attached' in ids and 'backup-local' not in ids
+      and '/mnt/usb-backup' in ids['backup-attached']['detail'])
+psurvey = load_survey(db, 'proxmox')[0]
+check('backup files hidden from the read-only token are detected', psurvey['files_hidden'] is True)
+check('last backup read from task logs', psurvey['backups']['101']['source'] == 'task log'
+      and psurvey['backups']['101']['storage'] == 'usb-backup' and psurvey['backups']['101']['size_text'] == '1.2GB')
+check('failed guest has no successful backup in the logs', '201' not in psurvey['backups'])
+check('failure reason surfaced for a guest that never backs up', 'no space left on device' in ids['backup-never']['detail'])
+check('no "can’t see backups" tip when the task history works', 'backup-unknown' not in ids)
+pc = proxmox.Client(pcfg)
+fetches = mock_apis.S['log_fetches']
+again = proxmox_survey.collect(pc, ['pve'], time.time(), psurvey)
+check('task logs already read are not fetched again', mock_apis.S['log_fetches'] == fetches
+      and again['backups']['101']['last'] == psurvey['backups']['101']['last'])
+mock_apis.S['backup_files_visible'] = True
+visible = proxmox_survey.collect(pc, ['pve'], time.time(), psurvey)
+check('backup files used when the token can see them', visible['backups']['101']['count'] == 1 and not visible['files_hidden'])
+mock_apis.S['backup_files_visible'] = False
+mock_apis.S['storage_config'][1] = dict(storage='usb-backup', type='dir', path='/var/lib/vz/dump', content='backup')
+save_survey(db, 'proxmox', proxmox_survey.collect(pc, ['pve'], time.time(), psurvey))
+check('backups on the system disk still warn', 'backup-local' in {f['id'] for f in optimise.build(db)['findings']})
+save_survey(db, 'proxmox', psurvey)
 check('IoT device on main network while an IoT VLAN exists', 'iot-on-main' in ids and 'shelly' in ids['iot-on-main']['detail'].lower())
 check('camera on main network', 'cams-on-main' in ids)
 check('2.4 GHz channel 3 and 40 MHz flagged', 'radio:f4:e2:00:00:00:02:2.4 GHz:ch' in ids and 'radio:f4:e2:00:00:00:02:2.4 GHz:width' in ids)

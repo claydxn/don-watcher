@@ -393,9 +393,18 @@ def analyse_backups(rep, db, res, survey, now):
         b = backups.get(vmid)
         rows.append({'label': guest_label(g), 'rid': g['rid'], 'last': b['last'] if b else None,
                      'count': b['count'] if b else 0, 'size': b['size'] if b else 0,
-                     'storage': b['storage'] if b else '',
+                     'size_text': (b or {}).get('size_text') or '', 'storage': b['storage'] if b else '',
+                     'source': (b or {}).get('source') or '',
                      'covered': None if survey.get('not_backed_up') is None else vmid not in survey['not_backed_up']})
     rep.tables['backups'] = rows
+    # Backup times come from storage listings and/or task logs. If neither could be read, say so rather than
+    # reporting every guest as never backed up.
+    can_see = any(r['last'] for r in rows) or survey.get('history_ok')
+    if not can_see and rows:
+        rep.add('backups', 'tip', 'backup-unknown', 'don-watcher can’t see when guests were last backed up',
+                'Proxmox hides backup files from read-only tokens, and the backup task history couldn’t be read either.',
+                'Make sure the token has the PVEAuditor role on “/” (it includes the Sys.Audit right needed to read '
+                'task logs). Re-run deploy/proxmox-token.sh on the host to reset it.')
 
     if survey.get('jobs') == 0 or survey.get('jobs_enabled') == 0:
         rep.add('backups', 'critical', 'backup-nojobs', 'No scheduled backup jobs',
@@ -410,23 +419,43 @@ def analyse_backups(rep, db, res, survey, now):
                     listing(names) + '.',
                     'Datacenter → Backup → edit your job and choose “All” (new guests are then included automatically), '
                     'or add these guests to it.')
+    failures = survey.get('task_failures') or {}
+    vmid_of = {g['rid']: v for v, g in guests.items()}
+
+    def why(r):
+        f = failures.get(vmid_of.get(r['rid']))
+        return f' - last attempt failed: {f["error"]}' if f and f['last'] > (r['last'] or 0) else ''
+
     stale = [r for r in rows if r['last'] and now - r['last'] > 8 * DAY]
     if stale:
         rep.add('backups', 'warn', 'backup-stale', f'{plural(len(stale), "guest")} without a backup in over a week',
-                listing(f"{r['label']} ({(now - r['last']) / DAY:.0f} days)" for r in stale) + '.',
+                listing(f"{r['label']} ({(now - r['last']) / DAY:.0f} days{why(r)})" for r in stale) + '.',
                 'Check the backup job’s schedule and recent task logs (Datacenter → Backup, and the Tasks list).')
     never = [r for r in rows if not r['last'] and r['covered']]
-    if never and survey.get('backup_storages'):
+    if never and survey.get('backup_storages') and can_see:
         rep.add('backups', 'warn', 'backup-never', f'{plural(len(never), "guest")} in a backup job but with no backup found',
-                listing(r['label'] for r in never) + '.',
-                'The job may not have run yet, or may be failing for these guests; check the task log.')
+                listing(r['label'] + why(r) for r in never) + '.',
+                'The job may not have run yet, or may be failing for these guests; the reason is in the backup task’s '
+                'log (Datacenter → Tasks, or the node’s Task History).')
     stores = survey.get('backup_storages') or []
-    if stores and all(s['type'] in ('dir', 'zfspool', 'lvm', 'lvmthin') and not s['shared'] for s in stores):
-        rep.add('backups', 'warn', 'backup-local', 'Backups are kept on the Proxmox host itself',
-                f'Backup storage: {listing(s["id"] for s in stores)}. If the host’s disks fail or it is lost, the '
-                'backups go with it.',
-                'Add a NAS share (Datacenter → Storage → Add → NFS/SMB with content “VZDump backup file”) or a '
-                'Proxmox Backup Server, and point the job at it. Keep one copy off-site for the important guests.')
+    used = {r['storage'] for r in rows if r['storage']}
+    stores = [x for x in stores if x['id'] in used] or stores   # judge the storages backups actually go to
+    if stores and all(x['type'] in ('dir', 'zfspool', 'lvm', 'lvmthin') and not x['shared'] for x in stores):
+        names = listing(f"{x['id']} ({x['path']})" if x.get('path') else x['id'] for x in stores)
+        if any(x.get('attached') for x in stores):
+            rep.add('backups', 'tip', 'backup-attached', 'Backups are on a drive attached to the Proxmox host',
+                    f'Backup storage: {names}. A separate drive protects against a failed system disk or a broken '
+                    'guest, but not against losing the host itself: theft, fire, a power surge, or ransomware '
+                    'that reaches the host.',
+                    'Keep a second copy somewhere else for the guests you can’t lose: rotate two drives and keep one '
+                    'off-site, sync the backup folder to a NAS or cloud storage, or add a Proxmox Backup Server '
+                    'with a remote sync.')
+        else:
+            rep.add('backups', 'warn', 'backup-local', 'Backups are kept on the Proxmox host’s own disk',
+                    f'Backup storage: {names}. If the host’s disk fails or it is lost, the backups go with it.',
+                    'Add an external drive, a NAS share (Datacenter → Storage → Add → NFS/SMB with content '
+                    '“VZDump backup file”) or a Proxmox Backup Server, and point the job at it. Keep one copy '
+                    'off-site for the important guests.')
     failed = db.all("SELECT title, started FROM alerts WHERE source='proxmox' AND substr(key, 1, 7) = 'backup:' "
                     "AND started >= ? ORDER BY started DESC", (now - WINDOW,))
     if failed:
