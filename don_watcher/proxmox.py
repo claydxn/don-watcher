@@ -3,8 +3,8 @@ import json
 import time
 from urllib.parse import quote
 
-from . import proxmox_disks
-from .integrations import IntegrationError, http_json, resolve_alerts
+from . import proxmox_disks, proxmox_survey
+from .integrations import IntegrationError, http_json, resolve_alerts, save_survey
 from .notify import fmt_duration
 
 LABEL = 'Proxmox'
@@ -115,7 +115,7 @@ def poll(ctx):
             mem, rootfs = s.get('memory') or {}, s.get('rootfs') or {}
             row['mem'], row['maxmem'] = mem.get('used', row['mem']), mem.get('total', row['maxmem'])
             row['disk'], row['maxdisk'] = rootfs.get('used', row['disk']), rootfs.get('total', row['maxdisk'])
-            row['extra'] = {'loadavg': s.get('loadavg'), 'pveversion': s.get('pveversion'),
+            row['extra'] = {'loadavg': s.get('loadavg'), 'pveversion': s.get('pveversion'), 'swap': s.get('swap'),
                             'kversion': s.get('kversion'), 'cpu_model': (s.get('cpuinfo') or {}).get('model')}
         if row['kind'] not in ('lxc', 'qemu') or row['template']:
             continue
@@ -147,6 +147,8 @@ def poll(ctx):
     metrics = []
     for row in rows:
         if row['kind'] == 'storage':
+            if row['status'] == 'available':
+                metrics.append((row['rid'], now, None, None, pct(row['disk'], row['maxdisk']), None, None))
             continue
         rate_in = rate_out = None
         prev_net = net.get(row['rid'])
@@ -184,6 +186,10 @@ def poll(ctx):
         st['disks_at'] = now
         online = [r['node'] for r in rows if r['kind'] == 'node' and r['status'] == 'online']
         st['disk_error'] = proxmox_disks.poll(ctx, c, online, now)
+    if now - st.get('survey_at', 0) >= proxmox_survey.SURVEY_REFRESH:
+        st['survey_at'] = now
+        online = [r['node'] for r in rows if r['kind'] == 'node' and r['status'] == 'online']
+        save_survey(db, 'proxmox', proxmox_survey.collect(c, online, now))
     return {'version': st.get('version'), 'disk_error': st.get('disk_error') if cfg['disks'] else None}
 
 

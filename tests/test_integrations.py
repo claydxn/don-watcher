@@ -15,9 +15,9 @@ sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
 import mock_apis  # noqa: E402
-from don_watcher import proxmox, proxmox_disks, unifi  # noqa: E402
+from don_watcher import optimise, proxmox, proxmox_disks, unifi  # noqa: E402
 from don_watcher.db import DB  # noqa: E402
-from don_watcher.integrations import Alerter, IntegrationError, clean_config  # noqa: E402
+from don_watcher.integrations import Alerter, IntegrationError, clean_config, save_config  # noqa: E402
 
 MOCK = mock_apis.start()
 db = DB(os.path.join(tempfile.mkdtemp(), 't.db'))
@@ -199,5 +199,63 @@ db.run("UPDATE unifi_clients SET first_seen=?, hours=? WHERE mac='aa:bb:cc:00:00
 unifi.poll(types.SimpleNamespace(db=db, cfg=dict(ucfg, alert_hours=True), alert=uctx.alert, state=uctx.state))
 check('unusual hours event', any('unusual time' in e for e in events('unifi', t1)))
 
+
+# ---------------- Optimise ----------------
+save_config(db, 'proxmox', pcfg)
+save_config(db, 'unifi', ucfg)
+mock('client_add', mac='c8:2b:96:00:00:09', name='', ip='192.168.1.60', type='WIRELESS', net='Default', ssid='Home',
+     oui='Shelly Group', host='shellyplug-s')
+mock('client_add', mac='ec:71:db:00:00:0a', name='', ip='192.168.1.61', type='WIRED', net='Default', oui='Reolink Innovation', host='reolink-cam')
+unifi.poll(uctx)
+# Two days of samples for the Windows VM: 4 cores at ~5%, 8 GB at ~20%.
+start = time.time() - 48 * 3600
+db.run("DELETE FROM pve_metrics WHERE rid='qemu/201'")
+for i in range(97):
+    db.run('INSERT INTO pve_metrics(rid, ts, cpu, mem, disk) VALUES(?, ?, ?, ?, NULL)',
+           ('qemu/201', start + i * 1800, 4 + (i % 3), 19 + (i % 4) * 0.5))
+r = optimise.build(db)
+ids = {f['id']: f for f in r['findings']}
+print('   findings:', len(ids), 'score', r['score'])
+check('surveys collected from both integrations', r['sources']['proxmox']['survey_at'] and r['sources']['unifi']['extended'])
+check('oversized VM memory suggested down', 'mem-down:qemu/201' in ids and '2304 MiB (2.25 GiB)' in ids['mem-down:qemu/201']['fix'])
+check('idle VM cores suggested down to 1', 'cpu-down:qemu/201' in ids and 'use 1 core' in ids['cpu-down:qemu/201']['title'])
+check('running guest without start-at-boot', 'onboot:qemu/201' in ids)
+check('VM without guest agent', 'agent:qemu/201' in ids)
+check('stopped guests listed', 'stopped-guests' in ids)
+check('degraded ZFS pool is critical', ids.get('zfs:pve:tank:health', {}).get('severity') == 'critical')
+check('ZFS checksum errors reported', 'zfs:pve:tank:errors' in ids)
+check('single-disk ZFS pool has no redundancy', 'zfs:pve:rpool:redundancy' in ids)
+check('mirrored pool not flagged for redundancy', 'zfs:pve:tank:redundancy' not in ids)
+check('ZFS pool over 80% full', 'zfs:pve:rpool:cap' in ids)
+check('never-scrubbed pool, recent scrub not flagged', 'zfs:pve:rpool:scrub' in ids and 'zfs:pve:tank:scrub' not in ids)
+check('LVM-thin metadata nearly full', 'thin:pve:pve/data:meta' in ids)
+check('guests outside backup jobs', 'backup-uncovered' in ids and 'don-watcher' in ids['backup-uncovered']['detail'])
+check('stale backup (12 days)', 'backup-stale' in ids and 'homeassistant' in ids['backup-stale']['detail'])
+check('in a job but never backed up', 'backup-never' in ids and 'windows' in ids['backup-never']['detail'])
+check('backups only on the host', 'backup-local' in ids)
+check('IoT device on main network while an IoT VLAN exists', 'iot-on-main' in ids and 'shelly' in ids['iot-on-main']['detail'].lower())
+check('camera on main network', 'cams-on-main' in ids)
+check('2.4 GHz channel 3 and 40 MHz flagged', 'radio:f4:e2:00:00:00:02:2.4 GHz:ch' in ids and 'radio:f4:e2:00:00:00:02:2.4 GHz:width' in ids)
+check('busy channel flagged', 'radio:f4:e2:00:00:00:02:2.4 GHz:busy' in ids)
+check('open guest SSID on main network not isolated', 'ssid:Guest:guest' in ids)
+check('WPA2-only and PMF-off SSID tips', 'ssid:Home:wpa3' in ids and 'ssid:Home:pmf' in ids)
+check('AP firmware update available', 'dev:f4:e2:00:00:00:02:fw' in ids)
+check('100 Mb/s switch port', 'sw:f4:e2:00:00:00:01:slow' in ids)
+check('tiny IoT DHCP pool nearly full', 'dhcp-full:net-iot' in ids)
+check('weak Wi-Fi client', 'weak-clients' in ids and 'esp-plug-1' in ids['weak-clients']['detail'])
+check('high retries client', 'retries' in ids)
+check('no notification channels', 'no-notifiers' in ids)
+check('single-AP setups get no roaming tips', not any(k.endswith(':ft') for k in ids))
+check('sizing table has the VM with suggestions', any(x['rid'] == 'qemu/201' and x['mem_suggest'] for x in r['tables']['sizing']))
+check('radio, SSID and network tables filled', len(r['tables']['radios']) == 3 and len(r['tables']['wlans']) == 3
+      and len(r['tables']['networks']) == 2)
+check('findings sorted critical first', r['findings'][0]['severity'] == 'critical')
+before = r['score']
+optimise.dismiss(db, 'stopped-guests', 'Stopped guests', 0)
+r2 = optimise.build(db)
+check('dismissed finding is marked and stops counting', next(f for f in r2['findings'] if f['id'] == 'stopped-guests')['dismissed']
+      and r2['score'] >= before)
+optimise.restore(db, 'stopped-guests')
+check('restored finding counts again', not next(f for f in optimise.build(db)['findings'] if f['id'] == 'stopped-guests')['dismissed'])
 print('\nFAILED:' if fails else '\nALL PASSED', fails)
 sys.exit(1 if fails else 0)

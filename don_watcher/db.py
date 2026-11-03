@@ -191,6 +191,19 @@ CREATE TABLE IF NOT EXISTS unifi_devices (
     updated REAL
 );
 
+-- Slow-changing facts gathered by the integrations for the Optimise tab, one JSON blob per source.
+CREATE TABLE IF NOT EXISTS surveys (
+    source  TEXT PRIMARY KEY,
+    data    TEXT NOT NULL DEFAULT '{}',
+    updated REAL
+);
+-- Optimise recommendations the user has hidden. until NULL = for good.
+CREATE TABLE IF NOT EXISTS opt_dismissed (
+    id    TEXT PRIMARY KEY,
+    title TEXT NOT NULL DEFAULT '',
+    until REAL
+);
+
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, expires REAL NOT NULL);
 """

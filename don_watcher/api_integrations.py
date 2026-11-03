@@ -2,7 +2,7 @@
 import json
 import time
 
-from . import checks, integrations, proxmox_disks
+from . import checks, integrations, optimise, proxmox_disks
 from .integrations import IntegrationError, resolve_alerts
 from .web import ApiError, as_int, flag, route
 
@@ -73,6 +73,7 @@ def api_remove_integration(req, itype):
     for key in STATE_SETTINGS[itype]:
         req.db.run('DELETE FROM settings WHERE key=?', (key,))
     req.db.run('DELETE FROM alerts WHERE source=?', (itype,))
+    req.db.run('DELETE FROM surveys WHERE source=?', (itype,))
     req.integrations.state[itype].clear()
 
 
@@ -190,3 +191,23 @@ def api_unifi_forget(req, mac):
 @route('POST', r'/api/unifi/approve-all')
 def api_unifi_approve_all(req):
     req.db.run('UPDATE unifi_clients SET known=1')
+
+
+# -- Optimise -------------------------------------------------------------
+
+@route('GET', r'/api/optimise')
+def api_optimise(req):
+    return optimise.build(req.db)
+
+
+@route('POST', r'/api/optimise/dismiss')
+def api_optimise_dismiss(req):
+    fid = str(req.body.get('id') or '')[:200]
+    if not fid:
+        raise ApiError(400, 'id is required')
+    optimise.dismiss(req.db, fid, str(req.body.get('title') or ''), as_int(req.body.get('days'), 0, 3650, 0))
+
+
+@route('POST', r'/api/optimise/restore')
+def api_optimise_restore(req):
+    optimise.restore(req.db, str(req.body.get('id') or ''))

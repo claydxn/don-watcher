@@ -8,7 +8,7 @@ import time
 from datetime import datetime
 from urllib.parse import quote
 
-from .integrations import HttpError, IntegrationError, http_json, resolve_alerts
+from .integrations import HttpError, IntegrationError, http_json, resolve_alerts, save_survey
 from .notify import fmt_duration
 
 LABEL = 'UniFi'
@@ -27,6 +27,8 @@ LEARN_DAYS = 14          # learn a device's usual hours for this long before fla
 OFFLINE_POLLS = 2        # a watched device must be missing this many polls in a row
 BURST_WINDOW = 600
 BAD_STATES = {'OFFLINE', 'CONNECTION_INTERRUPTED', 'ISOLATED'}
+SURVEY_REFRESH = 600     # re-read radios, SSIDs and networks for the Optimise tab every 10 minutes
+BANDS = {'ng': '2.4 GHz', 'na': '5 GHz', '6e': '6 GHz'}
 
 
 class Client:
@@ -67,16 +69,19 @@ class Client:
                 return out
             offset += len(data)
 
-    def classic_clients(self, site_ref):
-        """Richer client details from the classic API, if this key is allowed to use it."""
+    def classic(self, site_ref, path):
+        """A list from the classic API, or None if this key isn't allowed to use it."""
         try:
-            r = self.get(f'/proxy/network/api/s/{quote(site_ref)}/stat/sta')
+            r = self.get(f'/proxy/network/api/s/{quote(site_ref)}/{path}')
         except IntegrationError:
             return None
         data = r.get('data') if isinstance(r, dict) else None
-        if not isinstance(data, list):
-            return None
-        return {str(c.get('mac', '')).lower(): c for c in data}
+        return data if isinstance(data, list) else None
+
+    def classic_clients(self, site_ref):
+        """Richer client details from the classic API, if this key is allowed to use it."""
+        data = self.classic(site_ref, 'stat/sta')
+        return None if data is None else {str(c.get('mac', '')).lower(): c for c in data}
 
 
 def test(cfg):
@@ -132,6 +137,9 @@ def poll(ctx):
     now = time.time()
 
     names = {d.get('id'): d.get('name') or d.get('model') or d.get('macAddress') for d in devices}
+    if classic is not None and now - st.get('survey_at', 0) >= SURVEY_REFRESH:
+        st['survey_at'] = now
+        save_survey(db, 'unifi', survey(c, site.get('internalReference') or 'default', classic))
     sync_devices(ctx, devices, now)
 
     online = {}
@@ -267,3 +275,88 @@ def sync_devices(ctx, devices, now):
     for did in prev - seen:
         db.run('DELETE FROM unifi_devices WHERE id=?', (did,))
         resolve_alerts(db, 'unifi', f'device:{did}')
+
+
+def num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def survey(c, site_ref, clients):
+    """Radios, switch ports, SSIDs, networks and per-client Wi-Fi quality, trimmed for the Optimise tab."""
+    aps, switches, gateways = [], [], []
+    for d in c.classic(site_ref, 'stat/device') or []:
+        base = {
+            'mac': d.get('mac'), 'name': d.get('name') or d.get('model') or d.get('mac'), 'model': d.get('model'),
+            'type': d.get('type'), 'version': d.get('version'), 'upgradable': bool(d.get('upgradable')),
+            'upgrade_to': d.get('upgrade_to_firmware') or '', 'online': d.get('state') == 1,
+            'cpu': num((d.get('system-stats') or {}).get('cpu')), 'mem': num((d.get('system-stats') or {}).get('mem')),
+        }
+        up = d.get('uplink') or {}
+        base['uplink'] = {'type': up.get('type'), 'speed': up.get('speed'), 'full_duplex': up.get('full_duplex')}
+        stats = {r.get('radio'): r for r in d.get('radio_table_stats') or []}
+        radios = []
+        for r in d.get('radio_table') or []:
+            band = r.get('radio')
+            st = stats.get(band, {})
+            radios.append({
+                'band': BANDS.get(band, band), 'channel': st.get('channel') or r.get('channel'),
+                'width': num(r.get('ht')), 'power_mode': r.get('tx_power_mode'), 'tx_power': st.get('tx_power'),
+                'utilisation': num(st.get('cu_total')), 'clients': st.get('num_sta') or 0,
+                'satisfaction': num(st.get('satisfaction')),
+            })
+        ports = []
+        for pt in d.get('port_table') or []:
+            if not pt.get('up'):
+                continue
+            ports.append({'port': pt.get('port_idx'), 'name': pt.get('name') or f"Port {pt.get('port_idx')}",
+                          'speed': pt.get('speed'), 'full_duplex': pt.get('full_duplex', True),
+                          'errors': (pt.get('rx_errors') or 0) + (pt.get('tx_errors') or 0),
+                          'uplink': bool(pt.get('is_uplink')), 'poe': num(pt.get('poe_power'))})
+        if radios:
+            aps.append({**base, 'radios': radios, 'clients': d.get('num_sta') or 0,
+                        'satisfaction': num(d.get('satisfaction'))})
+        if d.get('type') in ('usw', 'udm', 'ugw', 'uxg') or ports:
+            entry = {**base, 'ports': ports, 'poe_max': num(d.get('total_max_power'))}
+            (switches if d.get('type') == 'usw' else gateways).append(entry)
+
+    networks = []
+    for n in c.classic(site_ref, 'rest/networkconf') or []:
+        if n.get('purpose') in ('wan', 'remote-user-vpn', 'site-vpn', 'vpn-client'):
+            continue
+        networks.append({
+            'id': n.get('_id'), 'name': n.get('name'), 'purpose': n.get('purpose'),
+            'vlan': n.get('vlan') if n.get('vlan_enabled') else None, 'subnet': n.get('ip_subnet'),
+            'dhcp': bool(n.get('dhcpd_enabled')), 'dhcp_start': n.get('dhcpd_start'), 'dhcp_stop': n.get('dhcpd_stop'),
+            'igmp_snooping': bool(n.get('igmp_snooping')),
+            'isolated': bool(n.get('network_isolation_enabled')),
+        })
+    net_names = {n['id']: n['name'] for n in networks}
+
+    wlans = []
+    for w in c.classic(site_ref, 'rest/wlanconf') or []:
+        wlans.append({
+            'name': w.get('name'), 'enabled': w.get('enabled', True), 'security': w.get('security'),
+            'wpa_mode': w.get('wpa_mode'), 'wpa3': bool(w.get('wpa3_support')),
+            'wpa3_transition': bool(w.get('wpa3_transition')), 'pmf': w.get('pmf_mode') or 'disabled',
+            'network': net_names.get(w.get('networkconf_id'), ''), 'guest': bool(w.get('is_guest')),
+            'hidden': bool(w.get('hide_ssid')), 'band': w.get('wlan_band') or 'both',
+            'fast_roaming': bool(w.get('fast_roaming_enabled')), 'bss_transition': bool(w.get('bss_transition')),
+            'min_rate_2g': bool(w.get('minrate_ng_enabled')), 'l2_isolation': bool(w.get('l2_isolation')),
+        })
+
+    wifi = []
+    for mac, x in (clients or {}).items():
+        attempts = x.get('wifi_tx_attempts') or 0
+        wifi.append({
+            'mac': mac, 'name': x.get('name') or x.get('hostname') or x.get('oui') or mac, 'vendor': x.get('oui') or '',
+            'network': x.get('network') or '', 'wired': bool(x.get('is_wired')), 'essid': x.get('essid') or '',
+            'band': BANDS.get(x.get('radio'), x.get('radio')), 'proto': x.get('radio_proto') or '',
+            'channel': x.get('channel'), 'signal': x.get('signal'), 'tx_rate': x.get('tx_rate'),
+            'satisfaction': num(x.get('satisfaction')), 'ap': x.get('ap_mac') or '',
+            'retries': round(100 * (x.get('tx_retries') or 0) / attempts, 1) if attempts > 100 else None,
+        })
+    return {'aps': aps, 'switches': switches, 'gateways': gateways, 'networks': networks, 'wlans': wlans,
+            'clients': wifi}

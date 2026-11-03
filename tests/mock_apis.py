@@ -79,10 +79,64 @@ INITIAL = {
                              used='ZFS', vendor='', wearout=98, health='PASSED', wwn='eui.002538b111111111', gpt=1,
                              smart=dict(type='text', health='PASSED', text=NVME_TEXT)),
     },
+    'classic_devices': [
+        dict(mac='f4:e2:00:00:00:01', name='Gateway', model='UCG-Ultra', type='udm', version='4.1.13', upgradable=False,
+             state=1, uplink=dict(type='wire', speed=1000, full_duplex=True), **{'system-stats': {'cpu': '14', 'mem': '62'}},
+             port_table=[dict(port_idx=1, name='Port 1', up=True, speed=1000, full_duplex=True, rx_errors=0, tx_errors=0),
+                         dict(port_idx=2, name='Printer', up=True, speed=100, full_duplex=True, rx_errors=0, tx_errors=0),
+                         dict(port_idx=3, name='Port 3', up=False, speed=0)]),
+        dict(mac='f4:e2:00:00:00:02', name='Office AP', model='U7-Pro', type='uap', version='7.0.66', upgradable=True,
+             upgrade_to_firmware='7.0.83', state=1, num_sta=2, satisfaction=92,
+             uplink=dict(type='wire', speed=1000, full_duplex=True), **{'system-stats': {'cpu': '8', 'mem': '40'}},
+             radio_table=[dict(radio='ng', channel=3, ht=40, tx_power_mode='auto'),
+                          dict(radio='na', channel=36, ht=80, tx_power_mode='auto'),
+                          dict(radio='6e', channel=37, ht=160, tx_power_mode='auto')],
+             radio_table_stats=[dict(radio='ng', channel=3, tx_power=20, cu_total=62, num_sta=1, satisfaction=80),
+                                dict(radio='na', channel=36, tx_power=23, cu_total=18, num_sta=1, satisfaction=98),
+                                dict(radio='6e', channel=37, tx_power=23, cu_total=3, num_sta=0, satisfaction=None)]),
+    ],
+    'networks': [
+        dict(_id='net-wan', name='Internet 1', purpose='wan'),
+        dict(_id='net-default', name='Default', purpose='corporate', ip_subnet='192.168.1.1/24', dhcpd_enabled=True,
+             dhcpd_start='192.168.1.6', dhcpd_stop='192.168.1.254', igmp_snooping=False),
+        dict(_id='net-iot', name='IoT', purpose='corporate', vlan_enabled=True, vlan=30, ip_subnet='192.168.30.1/24',
+             dhcpd_enabled=True, dhcpd_start='192.168.30.10', dhcpd_stop='192.168.30.11', igmp_snooping=False),
+    ],
+    'wlans': [
+        dict(_id='w1', name='Home', enabled=True, security='wpapsk', wpa_mode='wpa2', wpa3_support=False,
+             wpa3_transition=False, pmf_mode='disabled', networkconf_id='net-default', wlan_band='both'),
+        dict(_id='w2', name='Home-IoT', enabled=True, security='wpapsk', wpa_mode='wpa2', pmf_mode='optional',
+             networkconf_id='net-iot', wlan_band='2g'),
+        dict(_id='w3', name='Guest', enabled=True, security='open', is_guest=True, networkconf_id='net-default',
+             wlan_band='both', l2_isolation=False),
+    ],
+    'zfs': [
+        dict(name='rpool', size=1000e9, alloc=840e9, free=160e9, frag=23, dedup=1.0, health='ONLINE',
+             detail=dict(state='ONLINE', scan='none requested', errors='No known data errors', children=[
+                 dict(name='rpool', state='ONLINE', read=0, write=0, cksum=0, children=[
+                     dict(name='nvme-eui.002538b111111111-part3', state='ONLINE', read=0, write=0, cksum=0)])])),
+        dict(name='tank', size=4000e9, alloc=1200e9, free=2800e9, frag=55, dedup=1.0, health='DEGRADED',
+             detail=dict(state='DEGRADED', status='One or more devices could not be used because the label is missing '
+                         'or invalid.', scan='scrub repaired 0B in 05:12:33 with 0 errors on Sun Oct 25 05:36:34 2026',
+                         errors='No known data errors', children=[
+                             dict(name='tank', state='DEGRADED', read=0, write=0, cksum=0, children=[
+                                 dict(name='mirror-0', state='DEGRADED', read=0, write=0, cksum=0, children=[
+                                     dict(name='ata-WDC_WD40EFRX-68N32N0_WD-WCC7K1234567', state='ONLINE', read=0,
+                                          write=0, cksum=2),
+                                     dict(name='1234567890123456789', state='UNAVAIL', read=0, write=0, cksum=0)])])])),
+    ],
+    'lvmthin': [dict(lv='data', vg='pve', lv_size=350 * GiB, used=120 * GiB, metadata_size=1 * GiB,
+                     metadata_used=0.8 * GiB)],
+    'backup_storages': [dict(storage='local', type='dir', shared=0, active=1)],
+    'backups': [dict(vmid=101, age_days=1), dict(vmid=103, age_days=1), dict(vmid=200, age_days=12)],
+    'backup_jobs': [dict(id='backup-a1b2', enabled=1, schedule='02:00', all=0)],
+    'not_backed_up': [102, 104],
     'clients': [
-        dict(mac='aa:bb:cc:00:00:01', name='Phone', ip='192.168.1.20', type='WIRELESS', net='Default', ssid='Home', oui='Apple, Inc.', host='iPhone'),
+        dict(mac='aa:bb:cc:00:00:01', name='Phone', ip='192.168.1.20', type='WIRELESS', net='Default', ssid='Home', oui='Apple, Inc.', host='iPhone',
+             wifi=dict(radio='na', radio_proto='ax', channel=36, signal=-58, tx_rate=1200000, satisfaction=96, tx_retries=40, wifi_tx_attempts=2000)),
         dict(mac='aa:bb:cc:00:00:02', name='NAS', ip='192.168.1.10', type='WIRED', net='Default', oui='Synology', host='nas'),
-        dict(mac='aa:bb:cc:00:00:03', name='', ip='192.168.30.15', type='WIRELESS', net='IoT', ssid='Home-IoT', oui='Espressif Inc.', host='esp-plug-1'),
+        dict(mac='aa:bb:cc:00:00:03', name='', ip='192.168.30.15', type='WIRELESS', net='IoT', ssid='Home-IoT', oui='Espressif Inc.', host='esp-plug-1',
+             wifi=dict(radio='ng', radio_proto='n', channel=3, signal=-79, tx_rate=26000, satisfaction=55, tx_retries=600, wifi_tx_attempts=2400)),
         dict(mac='aa:bb:cc:00:00:04', name='Living room TV', ip='192.168.30.16', type='WIRED', net='IoT', oui='LG Electronics', host='lgwebos'),
     ],
     'devices': [
@@ -178,6 +232,26 @@ class H(BaseHTTPRequestHandler):
                 if dev not in S['disks']:
                     return self.send({'data': None, 'message': f'no such disk {dev}'}, 500)
                 return self.send({'data': S['disks'][dev]['smart']})
+            if p == '/nodes/pve/disks/zfs':
+                return self.send({'data': [{k: v for k, v in z.items() if k != 'detail'} for z in S['zfs']]})
+            m = re.fullmatch(r'/nodes/pve/disks/zfs/([\w.-]+)', p)
+            if m:
+                z = next((z for z in S['zfs'] if z['name'] == m[1]), None)
+                return self.send({'data': dict(name=m[1], **z['detail'])} if z else {'data': None}, 200 if z else 404)
+            if p == '/nodes/pve/disks/lvmthin':
+                return self.send({'data': S['lvmthin']})
+            if p == '/nodes/pve/storage':
+                return self.send({'data': S['backup_storages']})
+            if p == '/nodes/pve/storage/local/content':
+                now = time.time()
+                return self.send({'data': [dict(volid=f"local:backup/vzdump-{b['vmid']}.tar.zst", vmid=b['vmid'],
+                                                ctime=int(now - b['age_days'] * 86400), size=2 * GiB, format='tar.zst')
+                                           for b in S['backups']]})
+            if p == '/cluster/backup':
+                return self.send({'data': S['backup_jobs']})
+            if p == '/cluster/backup-info/not-backed-up':
+                return self.send({'data': [dict(vmid=v, name=S['guests'][v]['name'], type=S['guests'][v]['type'])
+                                           for v in S['not_backed_up']]})
             m = re.fullmatch(r'/nodes/pve/(lxc|qemu)/(\d+)/config', p)
             if m:
                 return self.send({'data': {'onboot': S['guests'][int(m[2])].get('onboot', 0)}})
@@ -208,7 +282,15 @@ class H(BaseHTTPRequestHandler):
         if p == '/proxy/network/api/s/default/stat/sta':
             return self.send({'meta': {'rc': 'ok'}, 'data': [
                 {'mac': c['mac'], 'hostname': c.get('host', ''), 'oui': c.get('oui', ''), 'network': c.get('net', ''),
-                 'essid': c.get('ssid', ''), 'is_wired': c['type'] == 'WIRED', 'ip': c['ip']} for c in S['clients']]})
+                 'essid': c.get('ssid', ''), 'is_wired': c['type'] == 'WIRED', 'ip': c['ip'],
+                 'ap_mac': 'f4:e2:00:00:00:02' if c['type'] == 'WIRELESS' else None, **c.get('wifi', {})}
+                for c in S['clients']]})
+        if p == '/proxy/network/api/s/default/stat/device':
+            return self.send({'meta': {'rc': 'ok'}, 'data': S['classic_devices']})
+        if p == '/proxy/network/api/s/default/rest/networkconf':
+            return self.send({'meta': {'rc': 'ok'}, 'data': S['networks']})
+        if p == '/proxy/network/api/s/default/rest/wlanconf':
+            return self.send({'meta': {'rc': 'ok'}, 'data': S['wlans']})
         return self.send({'error': 'not found'}, 404)
 
 

@@ -354,3 +354,40 @@ dialog::backdrop { background: rgba(5, 8, 12, .6); backdrop-filter: blur(2px); }
 details summary { cursor: pointer; margin: 10px 0 6px; }
 .wrap-any { overflow-wrap: anywhere; }
 .table.events td { overflow-wrap: anywhere; }
+
+/* Optimise */
+.btn.small { padding: 4px 10px; font-size: 12.5px; }
+.opt-summary { display: grid; grid-template-columns: minmax(200px, 260px) 1fr; gap: 12px; margin-bottom: 14px; }
+.opt-score { display: flex; align-items: center; gap: 14px; padding: 16px; }
+.big-score { font-size: 38px; font-weight: 750; font-variant-numeric: tabular-nums; line-height: 1; }
+.big-score.up, .area-score.up { color: var(--up); }
+.big-score.pending, .area-score.pending { color: var(--warn); }
+.big-score.down, .area-score.down { color: var(--down); }
+.area-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; }
+.area-chip { display: flex; align-items: center; gap: 10px; text-align: left; padding: 10px 12px; font: inherit; color: inherit;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer; }
+.area-chip:hover, .area-chip.active { border-color: var(--accent); }
+.area-chip > span:last-child { display: flex; flex-direction: column; font-size: 13px; min-width: 0; }
+.area-score { font-weight: 750; font-size: 18px; font-variant-numeric: tabular-nums; min-width: 34px; }
+.opt-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.opt-list { display: grid; gap: 8px; }
+.finding { padding: 12px 16px; }
+.finding-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.finding-title { display: block; margin-bottom: 2px; }
+.finding p { margin: 2px 0 0; overflow-wrap: anywhere; }
+.finding .fix summary { color: var(--accent); margin: 8px 0 2px; }
+.finding .fix p { color: var(--text); }
+.opt-table summary { list-style: none; }
+.opt-table summary::-webkit-details-marker { display: none; }
+.opt-table summary h4 { display: inline-block; }
+.opt-table summary h4::before { content: '▾ '; }
+.opt-table:not([open]) summary h4::before { content: '▸ '; }
+@media (max-width: 700px) {
+  .opt-summary { grid-template-columns: 1fr; }
+  .opt-score { padding: 12px 14px; }
+  .area-grid { grid-template-columns: 1fr 1fr; gap: 6px; }
+  .area-chip { padding: 8px 10px; gap: 8px; }
+  .area-chip > span:last-child { font-size: 12px; }
+  .area-score { font-size: 16px; min-width: 26px; }
+  .finding-head .tag { display: none; }
+}

@@ -95,6 +95,17 @@ def save_config(db, itype, cfg, enabled=True):
            (itype, json.dumps(cfg), int(enabled)))
 
 
+def save_survey(db, source, data):
+    db.run('INSERT INTO surveys(source, data, updated) VALUES(?, ?, ?) '
+           'ON CONFLICT(source) DO UPDATE SET data=excluded.data, updated=excluded.updated',
+           (source, json.dumps(data), time.time()))
+
+
+def load_survey(db, source):
+    row = db.one('SELECT * FROM surveys WHERE source=?', (source,))
+    return (json.loads(row['data']), row['updated']) if row else (None, None)
+
+
 def resolve_alerts(db, source, prefix):
     """Silently close open alerts whose key starts with prefix (e.g. a guest was muted or deleted)."""
     db.run('UPDATE alerts SET ended=? WHERE source=? AND ended IS NULL AND substr(key, 1, ?) = ?',

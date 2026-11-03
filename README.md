@@ -9,6 +9,7 @@ A small self-hosted uptime monitor - think UptimeRobot, running in a 256 MB LXC 
 - **Retries:** a monitor must fail `retries + 1` checks in a row (re-tried every 20 s) before it is marked down, which stops flapping alerts
 - **Proxmox integration:** node, container, VM and storage health with CPU / memory / disk charts, plus the SMART health of every physical disk. Alerts when a guest stops or restarts, usage crosses a threshold (adjustable per guest), a storage pool fills up, a backup job fails, or a disk reports errors, runs hot, wears out or disappears
 - **UniFi integration:** alerts when an unknown device joins, several join at once, a known device turns up on the wrong network/VLAN, a watched device drops off, a device is active at an hour it never normally is, or a gateway / switch / AP goes offline
+- **Optimise tab:** ranked, explained recommendations across Proxmox sizing, storage, disk replacement, backups, VLANs, Wi-Fi and UniFi devices, each with how to fix it
 - **No dependencies:** Python 3.9+ standard library and SQLite. Nothing to `pip install`.
 
 ## Deploy to Proxmox
@@ -122,6 +123,65 @@ Devices that are online at the first sync are treated as **known**. After that, 
 | UniFi device offline | Your gateway, a switch or an access point stops responding. |
 
 Vendor, hostname and VLAN details come from UniFi's classic API. don-watcher tries that API with the same key; if it isn't available, everything else still works, but the unexpected-network pattern can't run.
+
+## Optimise tab
+
+The **Optimise** tab reads what don-watcher already collects and turns it into a ranked list of recommendations. Each one comes with a short explanation and a *How to fix* with the exact place to click or the command to run. Every area gets a score out of 100, and the overall score is their average. *Snooze* hides a recommendation for 30 days and *Dismiss* hides it for good. Hidden ones stay listed under *Dismissed*.
+
+Each area checks:
+
+- **Compute:**
+  - Guests sized against their busiest 5% of the last 7 days. It suggests more memory or cores where a guest is maxed out, and less where most of the allocation sits idle. Sizing advice starts after 24 hours of data.
+  - Disks that are nearly full, or growing fast enough to fill within weeks.
+  - Running guests that won't start after a host reboot, and VMs without the guest agent.
+  - Stopped guests holding disk space.
+  - Per node: CPU and memory pressure, memory overcommitment, swap use, and long uptimes that mean updates are waiting.
+- **Storage:**
+  - Storage pools forecast to fill up.
+  - ZFS pool health, errors, redundancy (single-disk pools), fullness above 80%, fragmentation, and when it was last scrubbed.
+  - LVM-thin data and metadata usage.
+- **Physical disks:** a replacement outlook for every drive.
+  - Each drive is graded *Replace now*, *Replace soon*, *Plan replacement*, *Watch* or *Good*.
+  - The grade comes from SMART health, unreadable or reallocated sectors, SSD life left with an estimated remaining lifetime, and HDD age.
+  - It also flags cable faults (CRC errors) and drives running warm.
+- **Backups:**
+  - No scheduled jobs.
+  - Guests outside every job.
+  - Guests in a job but never backed up.
+  - No backup in over a week.
+  - Recent failures.
+  - Backups kept only on the host's own disks.
+- **Network & VLANs:**
+  - A single flat network.
+  - IoT devices and IP cameras on your main network.
+  - Guest Wi-Fi that isn't isolated.
+  - DHCP pools nearly used up.
+  - Devices you haven't reviewed yet.
+- **Wi-Fi:**
+  - Too many SSIDs.
+  - Open, WPA2-only, PMF-off and hidden SSIDs.
+  - 2.4 GHz channels other than 1/6/11, and 40 MHz width on 2.4 GHz.
+  - Busy channels, and APs sharing a channel.
+  - Mesh backhaul.
+  - Weak, legacy and high-retry clients.
+  - Phones and laptops stuck on 2.4 GHz.
+  - Missing fast-roaming settings, when you have more than one AP.
+- **UniFi devices:**
+  - Firmware updates.
+  - Switch ports at 100 Mb/s or half duplex.
+  - Port errors.
+  - PoE budget.
+  - AP uplinks below gigabit.
+  - Overloaded devices.
+- **Monitoring:**
+  - No notification channel.
+  - Monitors down for over a week.
+  - No monitor for the Proxmox or UniFi web interface itself.
+
+Data sources and permissions:
+
+- **Proxmox:** the extra data (ZFS and LVM-thin pools, backup jobs and backup files) is read every 30 minutes with the same read-only token.
+- **UniFi:** the radio, SSID, network and Wi-Fi client details are read every 10 minutes from UniFi's classic API. This needs an API key that can use it, which is the same requirement as the hostname, vendor and VLAN details on the Network tab. Without it, the Wi-Fi, VLAN and device checks are skipped.
 
 ## Placement tip
 
