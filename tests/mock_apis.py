@@ -90,19 +90,45 @@ INITIAL = {
     },
     'classic_devices': [
         dict(mac='f4:e2:00:00:00:01', name='Gateway', model='UCG-Ultra', type='udm', version='4.1.13', upgradable=False,
-             state=1, uplink=dict(type='wire', speed=1000, full_duplex=True), **{'system-stats': {'cpu': '14', 'mem': '62'}},
+             state=1, ip='31.108.11.126', serial='F4E200000001', uptime=1209600, num_sta=7, general_temperature=52,
+             uplink=dict(type='wire', speed=1000, full_duplex=True), **{'system-stats': {'cpu': '14', 'mem': '62'},
+             'speedtest-status': {'latency': 9, 'xput_download': 512.4, 'xput_upload': 98.1, 'rundate': 1793600000},
+             'rx_bytes-r': 2500000, 'tx_bytes-r': 400000},
+             wan1=dict(name='WAN', ip='31.108.11.126', up=True, speed=1000, full_duplex=True, gateway='31.108.11.1',
+                       dns=['1.1.1.1'], **{'rx_bytes-r': 2500000, 'tx_bytes-r': 400000}),
              port_table=[dict(port_idx=1, name='Port 1', up=True, speed=1000, full_duplex=True, rx_errors=0, tx_errors=0),
                          dict(port_idx=2, name='Printer', up=True, speed=100, full_duplex=True, rx_errors=0, tx_errors=0),
-                         dict(port_idx=3, name='Port 3', up=False, speed=0)]),
+                         dict(port_idx=3, name='Port 3', up=False, speed=0),
+                         dict(port_idx=5, name='WAN', up=True, speed=1000, full_duplex=True, is_uplink=True)]),
         dict(mac='f4:e2:00:00:00:02', name='Office AP', model='U7-Pro', type='uap', version='7.0.66', upgradable=True,
-             upgrade_to_firmware='7.0.83', state=1, num_sta=2, satisfaction=92,
-             uplink=dict(type='wire', speed=1000, full_duplex=True), **{'system-stats': {'cpu': '8', 'mem': '40'}},
+             upgrade_to_firmware='7.0.83', state=1, num_sta=2, satisfaction=92, ip='192.168.1.2', uptime=432000,
+             general_temperature=48,
+             vap_table=[dict(essid='Home', radio='na', num_sta=1, satisfaction=96), dict(essid='Home-IoT', radio='ng', num_sta=1, satisfaction=60)],
+             uplink=dict(type='wire', speed=1000, full_duplex=True, uplink_mac='f4:e2:00:00:00:03', uplink_remote_port=2,
+                         uplink_device_name='Rack switch'), **{'system-stats': {'cpu': '8', 'mem': '40'}},
              radio_table=[dict(radio='ng', channel=3, ht=40, tx_power_mode='auto'),
                           dict(radio='na', channel=36, ht=80, tx_power_mode='auto'),
                           dict(radio='6e', channel=37, ht=160, tx_power_mode='auto')],
              radio_table_stats=[dict(radio='ng', channel=3, tx_power=20, cu_total=62, num_sta=1, satisfaction=80),
                                 dict(radio='na', channel=36, tx_power=23, cu_total=18, num_sta=1, satisfaction=98),
                                 dict(radio='6e', channel=37, tx_power=23, cu_total=3, num_sta=0, satisfaction=None)]),
+        dict(mac='f4:e2:00:00:00:03', name='Rack switch', model='US8P150', type='usw', version='7.1.26', upgradable=False,
+             state=1, ip='192.168.1.4', uptime=1209000, num_sta=3, general_temperature=41, total_max_power=150,
+             uplink=dict(type='wire', speed=1000, full_duplex=True, uplink_device_name='Gateway', uplink_remote_port=1,
+                         uplink_mac='f4:e2:00:00:00:01'),
+             **{'system-stats': {'cpu': '6', 'mem': '38'}},
+             port_table=[dict(port_idx=1, name='Uplink', up=True, speed=1000, full_duplex=True, is_uplink=True, port_poe=False,
+                              **{'rx_bytes-r': 900000, 'tx_bytes-r': 2400000}),
+                         dict(port_idx=2, name='Office AP', up=True, speed=1000, full_duplex=True, port_poe=True, poe_enable=True,
+                              poe_mode='auto', poe_power='6.2', **{'rx_bytes-r': 800000, 'tx_bytes-r': 1800000}),
+                         dict(port_idx=3, name='NAS', up=True, speed=1000, full_duplex=True, port_poe=True, poe_enable=True,
+                              poe_mode='auto', poe_power='0.0', **{'rx_bytes-r': 50000, 'tx_bytes-r': 300000}),
+                         dict(port_idx=4, name='Port 4', up=False, speed=0, port_poe=True, poe_enable=True, poe_mode='auto'),
+                         dict(port_idx=5, name='TV', up=True, speed=100, full_duplex=True, port_poe=True, poe_enable=True,
+                              poe_mode='auto', poe_power='0.0', rx_errors=1200, tx_errors=40),
+                         dict(port_idx=6, name='Port 6', up=False, speed=0, port_poe=True),
+                         dict(port_idx=7, name='Port 7', up=False, speed=0, port_poe=True),
+                         dict(port_idx=8, name='Port 8', up=False, speed=0, port_poe=True)]),
     ],
     'networks': [
         dict(_id='net-wan', name='Internet 1', purpose='wan'),
@@ -143,14 +169,17 @@ INITIAL = {
     'clients': [
         dict(mac='aa:bb:cc:00:00:01', name='Phone', ip='192.168.1.20', type='WIRELESS', net='Default', ssid='Home', oui='Apple, Inc.', host='iPhone',
              wifi=dict(radio='na', radio_proto='ax', channel=36, signal=-58, tx_rate=1200000, satisfaction=96, tx_retries=40, wifi_tx_attempts=2000)),
-        dict(mac='aa:bb:cc:00:00:02', name='NAS', ip='192.168.1.10', type='WIRED', net='Default', oui='Synology', host='nas'),
+        dict(mac='aa:bb:cc:00:00:02', name='NAS', ip='192.168.1.10', type='WIRED', net='Default', oui='Synology', host='nas',
+             wifi=dict(sw_mac='f4:e2:00:00:00:03', sw_port=3)),
         dict(mac='aa:bb:cc:00:00:03', name='', ip='192.168.30.15', type='WIRELESS', net='IoT', ssid='Home-IoT', oui='Espressif Inc.', host='esp-plug-1',
              wifi=dict(radio='ng', radio_proto='n', channel=3, signal=-79, tx_rate=26000, satisfaction=55, tx_retries=600, wifi_tx_attempts=2400)),
-        dict(mac='aa:bb:cc:00:00:04', name='Living room TV', ip='192.168.30.16', type='WIRED', net='IoT', oui='LG Electronics', host='lgwebos'),
+        dict(mac='aa:bb:cc:00:00:04', name='Living room TV', ip='192.168.30.16', type='WIRED', net='IoT', oui='LG Electronics', host='lgwebos',
+             wifi=dict(sw_mac='f4:e2:00:00:00:03', sw_port=5)),
     ],
     'devices': [
         dict(id='d1', name='Gateway', model='UCG-Ultra', macAddress='f4:e2:00:00:00:01', ipAddress='192.168.1.1', state='ONLINE'),
         dict(id='d2', name='Office AP', model='U7-Pro', macAddress='f4:e2:00:00:00:02', ipAddress='192.168.1.2', state='ONLINE'),
+        dict(id='d3', name='Rack switch', model='US 8 PoE 150W', macAddress='f4:e2:00:00:00:03', ipAddress='192.168.1.4', state='ONLINE'),
     ],
 }
 S = copy.deepcopy(INITIAL)
@@ -298,12 +327,15 @@ class H(BaseHTTPRequestHandler):
             return self.send({'offset': 0, 'limit': 200, 'count': len(S['devices']), 'totalCount': len(S['devices']), 'data': S['devices']})
         if p == '/proxy/network/api/s/default/stat/sta':
             return self.send({'meta': {'rc': 'ok'}, 'data': [
-                {'mac': c['mac'], 'hostname': c.get('host', ''), 'oui': c.get('oui', ''), 'network': c.get('net', ''),
+                {'mac': c['mac'], 'name': c['name'], 'hostname': c.get('host', ''), 'oui': c.get('oui', ''), 'network': c.get('net', ''),
                  'essid': c.get('ssid', ''), 'is_wired': c['type'] == 'WIRED', 'ip': c['ip'],
                  'ap_mac': 'f4:e2:00:00:00:02' if c['type'] == 'WIRELESS' else None, **c.get('wifi', {})}
                 for c in S['clients']]})
         if p == '/proxy/network/api/s/default/stat/device':
             return self.send({'meta': {'rc': 'ok'}, 'data': S['classic_devices']})
+        m = re.fullmatch(r'/proxy/network/api/s/default/stat/device/([0-9a-f:]{17})', p)
+        if m:
+            return self.send({'meta': {'rc': 'ok'}, 'data': [d for d in S['classic_devices'] if d['mac'] == m[1]]})
         if p == '/proxy/network/api/s/default/rest/networkconf':
             return self.send({'meta': {'rc': 'ok'}, 'data': S['networks']})
         if p == '/proxy/network/api/s/default/rest/wlanconf':

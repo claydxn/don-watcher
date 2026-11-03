@@ -3,7 +3,7 @@ import json
 import time
 from urllib.parse import quote
 
-from . import adguard, checks, integrations, optimise, proxmox_disks
+from . import adguard, checks, integrations, optimise, proxmox_disks, unifi
 from .integrations import IntegrationError, resolve_alerts
 from .web import ApiError, as_int, flag, route
 
@@ -161,8 +161,44 @@ def api_unifi(req):
                          'online, known, watch, connected_at, first_seen, last_seen FROM unifi_clients '
                          'ORDER BY online DESC, last_seen DESC')
     devices = req.db.all('SELECT * FROM unifi_devices ORDER BY name COLLATE NOCASE')
+    survey, _ = integrations.load_survey(req.db, 'unifi')
+    summaries = (survey or {}).get('devices') or {}
+    for d in devices:
+        d['info'] = summaries.get(str(d['mac'] or '').lower())
     return {'integration': info(req, 'unifi'), 'clients': clients, 'devices': devices, 'now': time.time(),
             **alert_feed(req.db, 'unifi')}
+
+
+@route('GET', r'/api/unifi/devices/([0-9a-fA-F:]{17})')
+def api_unifi_device(req, mac):
+    """Live detail for one UniFi device: ports, PoE, radios, WAN, clients. Needs classic API access."""
+    row = req.db.one('SELECT * FROM integrations WHERE type=?', ('unifi',))
+    if not row:
+        raise ApiError(404, 'UniFi is not connected')
+    cfg = req.integrations.merged(row)
+    c = unifi.Client(cfg)
+    try:
+        site = c.site(cfg['site'])
+    except IntegrationError as e:
+        raise ApiError(502, str(e))
+    ref = site.get('internalReference') or 'default'
+    devices = c.classic(ref, 'stat/device')
+    if devices is None:
+        raise ApiError(502, 'Device details need an API key that can read UniFi’s classic API.')
+    found = next((d for d in devices if str(d.get('mac') or '').lower() == mac.lower()), None)
+    if not found:
+        raise ApiError(404, 'UniFi doesn’t report this device')
+    detail = unifi.device_detail(found, c.classic(ref, 'stat/sta') or [], devices)
+    # The official API has the friendly model name (US 8 PoE 150W rather than US8P150).
+    known = req.db.one('SELECT model FROM unifi_devices WHERE lower(mac)=?', (mac.lower(),))
+    if known and known['model']:
+        detail['model'] = known['model']
+    # Use the names given in don-watcher, so ports and clients match the rest of the Network tab.
+    names = {r['mac']: r['alias'] or r['name'] or r['hostname'] for r in
+             req.db.all('SELECT mac, alias, name, hostname FROM unifi_clients')}
+    for c in [c for pt in detail['ports'] for c in pt['clients']] + detail['wifi_clients']:
+        c['name'] = names.get(c['mac']) or c['name']
+    return detail
 
 
 @route('PUT', rf'/api/unifi/clients/{MAC}')

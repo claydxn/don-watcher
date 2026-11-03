@@ -543,10 +543,7 @@ async function loadNetwork() {
       </div>`).join('')}
     </div>` : ''}
     <h4>UniFi devices</h4>
-    <div class="dev-grid">${d.devices.map((x) => `<div class="card dev">
-      <span class="dot ${x.state === 'ONLINE' ? 'up' : 'down'}"></span>
-      <div><strong>${esc(x.name)}</strong><div class="muted small">${esc(x.model || '')} · ${esc(x.ip || '')}${x.state !== 'ONLINE' ? ` · ${esc(x.state)}` : ''}</div></div>
-    </div>`).join('') || '<p class="muted">None reported.</p>'}</div>
+    <div class="dev-grid">${d.devices.map(devCard).join('') || '<p class="muted">None reported.</p>'}</div>
     <div class="toolbar net-toolbar">
       <h4>Clients</h4>
       <div class="seg small" id="net-filter">${[['all', 'All'], ['online', 'Online'], ['unknown', 'Unknown'], ['watched', 'Watched']].map(([k, l]) =>

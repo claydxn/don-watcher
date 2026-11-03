@@ -29,6 +29,7 @@ BURST_WINDOW = 600
 BAD_STATES = {'OFFLINE', 'CONNECTION_INTERRUPTED', 'ISOLATED'}
 SURVEY_REFRESH = 600     # re-read radios, SSIDs and networks for the Optimise tab every 10 minutes
 BANDS = {'ng': '2.4 GHz', 'na': '5 GHz', '6e': '6 GHz'}
+KINDS = {'uap': 'Access point', 'usw': 'Switch', 'ugw': 'Gateway', 'udm': 'Gateway', 'uxg': 'Gateway'}
 
 
 class Client:
@@ -286,8 +287,9 @@ def num(v):
 
 def survey(c, site_ref, clients):
     """Radios, switch ports, SSIDs, networks and per-client Wi-Fi quality, trimmed for the Optimise tab."""
-    aps, switches, gateways = [], [], []
+    aps, switches, gateways, summaries = [], [], [], {}
     for d in c.classic(site_ref, 'stat/device') or []:
+        summaries[str(d.get('mac') or '').lower()] = summary(d)
         base = {
             'mac': d.get('mac'), 'name': d.get('name') or d.get('model') or d.get('mac'), 'model': d.get('model'),
             'type': d.get('type'), 'version': d.get('version'), 'upgradable': bool(d.get('upgradable')),
@@ -359,4 +361,95 @@ def survey(c, site_ref, clients):
             'retries': round(100 * (x.get('tx_retries') or 0) / attempts, 1) if attempts > 100 else None,
         })
     return {'aps': aps, 'switches': switches, 'gateways': gateways, 'networks': networks, 'wlans': wlans,
-            'clients': wifi}
+            'clients': wifi, 'devices': summaries}
+
+
+def temperature(d):
+    temps = [num(t.get('value')) for t in d.get('temperatures') or [] if num(t.get('value')) is not None]
+    if num(d.get('general_temperature')) is not None:
+        temps.append(num(d['general_temperature']))
+    return max(temps) if temps else None
+
+
+def wans(d):
+    out = []
+    for key in ('wan1', 'wan2', 'wan3'):
+        w = d.get(key)
+        if isinstance(w, dict) and (w.get('ip') or w.get('up') is not None):
+            out.append({'name': w.get('name') or key.upper(), 'ip': w.get('ip') or '', 'up': bool(w.get('up')),
+                        'speed': w.get('speed'), 'full_duplex': w.get('full_duplex'),
+                        'rx_rate': num(w.get('rx_bytes-r')), 'tx_rate': num(w.get('tx_bytes-r')),
+                        'gateway': w.get('gateway') or '', 'dns': w.get('dns') or []})
+    return out
+
+
+def summary(d):
+    """The few facts shown on a device card."""
+    ports = [pt for pt in d.get('port_table') or [] if not pt.get('is_uplink') or d.get('type') == 'usw']
+    st = d.get('speedtest-status') or {}
+    return {
+        'kind': KINDS.get(d.get('type'), 'Device'), 'version': d.get('version') or '',
+        'upgradable': bool(d.get('upgradable')), 'upgrade_to': d.get('upgrade_to_firmware') or '',
+        'uptime': d.get('uptime'), 'clients': d.get('num_sta'), 'temp': temperature(d),
+        'cpu': num((d.get('system-stats') or {}).get('cpu')), 'mem': num((d.get('system-stats') or {}).get('mem')),
+        'ports_up': sum(1 for pt in ports if pt.get('up')), 'ports': len(ports),
+        'poe_used': round(sum(num(pt.get('poe_power')) or 0 for pt in ports), 1) if d.get('total_max_power') else None,
+        'poe_max': num(d.get('total_max_power')),
+        'wan': [{'name': w['name'], 'ip': w['ip'], 'up': w['up']} for w in wans(d)],
+        'download': num(st.get('xput_download')), 'upload': num(st.get('xput_upload')), 'latency': num(st.get('latency')),
+        'satisfaction': num(d.get('satisfaction')), 'radios': [BANDS.get(r.get('radio'), r.get('radio'))
+                                                             for r in d.get('radio_table') or []],
+    }
+
+
+def device_detail(d, clients, devices=()):
+    """Everything worth showing about one UniFi device, from the classic API's stat/device entry."""
+    mac = str(d.get('mac') or '').lower()
+    name_of = lambda c: c.get('name') or c.get('hostname') or c.get('oui') or c.get('mac')  # noqa: E731
+    by_port = {}
+    for c in clients:
+        if str(c.get('sw_mac') or '').lower() == mac and c.get('sw_port') is not None:
+            by_port.setdefault(c['sw_port'], []).append({'mac': str(c.get('mac') or '').lower(), 'name': name_of(c)})
+    for other in devices:   # other UniFi devices (APs, switches) plugged into this one
+        up = other.get('uplink') or {}
+        if str(up.get('uplink_mac') or '').lower() == mac and up.get('uplink_remote_port') is not None:
+            by_port.setdefault(up['uplink_remote_port'], []).append(
+                {'mac': str(other.get('mac') or '').lower(), 'name': other.get('name') or other.get('model'), 'device': True})
+    ports = []
+    for pt in d.get('port_table') or []:
+        ports.append({
+            'port': pt.get('port_idx'), 'name': pt.get('name') or f"Port {pt.get('port_idx')}", 'up': bool(pt.get('up')),
+            'speed': pt.get('speed'), 'full_duplex': pt.get('full_duplex', True), 'media': pt.get('media') or '',
+            'poe': num(pt.get('poe_power')), 'poe_on': bool(pt.get('poe_enable')) and pt.get('poe_mode') != 'off',
+            'poe_capable': bool(pt.get('port_poe')), 'rx_rate': num(pt.get('rx_bytes-r')),
+            'tx_rate': num(pt.get('tx_bytes-r')), 'errors': (pt.get('rx_errors') or 0) + (pt.get('tx_errors') or 0),
+            'uplink': bool(pt.get('is_uplink')), 'clients': by_port.get(pt.get('port_idx'), []),
+        })
+    stats = {r.get('radio'): r for r in d.get('radio_table_stats') or []}
+    radios = []
+    for r in d.get('radio_table') or []:
+        st = stats.get(r.get('radio'), {})
+        radios.append({'band': BANDS.get(r.get('radio'), r.get('radio')), 'channel': st.get('channel') or r.get('channel'),
+                       'width': num(r.get('ht')), 'power_mode': r.get('tx_power_mode'), 'tx_power': st.get('tx_power'),
+                       'utilisation': num(st.get('cu_total')), 'clients': st.get('num_sta') or 0,
+                       'satisfaction': num(st.get('satisfaction'))})
+    ssids = [{'essid': v.get('essid'), 'band': BANDS.get(v.get('radio'), v.get('radio')), 'clients': v.get('num_sta') or 0,
+              'satisfaction': num(v.get('satisfaction'))} for v in d.get('vap_table') or [] if v.get('essid')]
+    wifi = [{'mac': str(c.get('mac') or '').lower(), 'name': name_of(c), 'band': BANDS.get(c.get('radio'), c.get('radio')), 'essid': c.get('essid') or '',
+             'signal': c.get('signal'), 'tx_rate': c.get('tx_rate'), 'proto': c.get('radio_proto') or '',
+             'satisfaction': num(c.get('satisfaction'))}
+            for c in clients if str(c.get('ap_mac') or '').lower() == mac]
+    up = d.get('uplink') or {}
+    st = d.get('speedtest-status') or {}
+    return {
+        **summary(d), 'mac': mac, 'name': d.get('name') or d.get('model') or mac, 'model': d.get('model') or '',
+        'ip': d.get('ip') or '',
+        'serial': d.get('serial') or '', 'online': d.get('state') == 1, 'adopted': d.get('adopted', True),
+        'last_seen': d.get('last_seen'), 'rx_rate': num(d.get('rx_bytes-r')), 'tx_rate': num(d.get('tx_bytes-r')),
+        'load': (d.get('sys_stats') or {}).get('loadavg_1'),
+        'uplink': {'type': up.get('type'), 'speed': up.get('speed'), 'full_duplex': up.get('full_duplex'),
+                   'device': up.get('uplink_device_name') or '', 'port': up.get('uplink_remote_port')},
+        'speedtest': {'download': num(st.get('xput_download')), 'upload': num(st.get('xput_upload')),
+                      'latency': num(st.get('latency')), 'when': st.get('rundate')} if st else None,
+        'wans': wans(d), 'ports': ports, 'radios': radios, 'ssids': ssids, 'wifi_clients': wifi,
+    }

@@ -258,6 +258,31 @@ check('dismissed finding is marked and stops counting', next(f for f in r2['find
 optimise.restore(db, 'stopped-guests')
 check('restored finding counts again', not next(f for f in optimise.build(db)['findings'] if f['id'] == 'stopped-guests')['dismissed'])
 
+# ---------------- UniFi device detail ----------------
+summ = load_survey(db, 'unifi')[0]['devices']
+sw = summ['f4:e2:00:00:00:03']
+check('switch card summary: kind, ports and PoE budget', sw['kind'] == 'Switch' and sw['ports'] == 8 and sw['ports_up'] == 4
+      and sw['poe_max'] == 150 and sw['poe_used'] == 6.2)
+gw = summ['f4:e2:00:00:00:01']
+check('gateway card summary: WAN IP and speed test', gw['kind'] == 'Gateway' and gw['wan'][0]['ip'] == '31.108.11.126'
+      and gw['download'] == 512.4 and gw['clients'] == 7)
+check('AP card summary: radios and clients', summ['f4:e2:00:00:00:02']['radios'] == ['2.4 GHz', '5 GHz', '6 GHz'])
+mock('client_update', mac='aa:bb:cc:00:00:02', set={'wifi': {'sw_mac': 'f4:e2:00:00:00:03', 'sw_port': 3}})  # re-added earlier
+uc = unifi.Client(ucfg)
+uc.site('default')
+sta = uc.classic('default', 'stat/sta')
+det = unifi.device_detail(uc.classic('default', 'stat/device/f4:e2:00:00:00:03')[0], sta, uc.classic('default', 'stat/device'))
+ports = {pt['port']: pt for pt in det['ports']}
+check('switch ports list connected devices', [c['name'] for c in ports[3]['clients']] == ['NAS']
+      and [c['name'] for c in ports[5]['clients']] == ['Living room TV'])
+check('UniFi devices shown on the port they plug into', [c['name'] for c in ports[2]['clients']] == ['Office AP'])
+check('switch port speed, PoE and errors', ports[2]['poe'] == 6.2 and ports[5]['speed'] == 100 and ports[5]['errors'] == 1240)
+check('switch uplink names the upstream device', det['uplink']['device'] == 'Gateway' and det['uplink']['port'] == 1)
+ap = unifi.device_detail(uc.classic('default', 'stat/device/f4:e2:00:00:00:02')[0], sta)
+check('AP detail: SSIDs and its Wi-Fi clients', len(ap['ssids']) == 2 and 'Phone' in [c['name'] for c in ap['wifi_clients']])
+gwd = unifi.device_detail(uc.classic('default', 'stat/device/f4:e2:00:00:00:01')[0], sta)
+check('gateway detail: WAN and speed test', gwd['wans'][0]['gateway'] == '31.108.11.1' and gwd['speedtest']['latency'] == 9)
+
 # ---------------- AdGuard Home ----------------
 mock('client_update', mac='aa:bb:cc:00:00:04', set={'ip': '192.168.30.16'})  # moved by the UniFi tests
 unifi.poll(uctx)

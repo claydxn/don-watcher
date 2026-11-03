@@ -125,6 +125,25 @@ Devices that are online at the first sync are treated as **known**. After that, 
 
 Vendor, hostname and VLAN details come from UniFi's classic API. don-watcher tries that API with the same key; if it isn't available, everything else still works, but the unexpected-network pattern can't run.
 
+### UniFi devices
+
+Each gateway, switch and access point card shows what kind of device it is, its firmware (with *update available* when there is one), uptime, client count and temperature. On top of that:
+
+- **Gateways:** WAN IP addresses and the last speed test.
+- **Switches:** how many ports are up, and PoE used against the switch's budget.
+- **Access points:** which radios it has.
+
+Click a card for the full live view:
+
+- **Every device:** firmware, uptime, clients, uplink (speed, and the switch and port it plugs into), current traffic, CPU and memory, temperature, MAC and serial.
+- **Gateways:** each WAN's IP, link speed, live download and upload, gateway and DNS, and the last speed test.
+- **Switches** (and gateway ports):
+  - a port map coloured by link speed, marking PoE and the uplink
+  - a port table: link speed and duplex, what's plugged in (clients by name, plus other UniFi devices), PoE watts, live traffic and error counts
+- **Access points:** each radio's channel, width, power, how busy the channel is, and its clients; the SSIDs it broadcasts with their client experience; and every Wi-Fi client on it, weakest signal first.
+
+The cards update every 10 minutes and the detail view is read live. Both need the classic API. Without it, the cards show the basic name, model and IP.
+
 ## AdGuard Home integration
 
 Connect it from the **Network** tab with the URL you open AdGuard Home on (for example `http://192.168.1.53`, plus the port if you changed it) and your AdGuard username and password. don-watcher only reads from AdGuard.

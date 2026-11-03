@@ -411,3 +411,24 @@ details summary { cursor: pointer; margin: 10px 0 6px; }
   background: var(--surface-2); border-radius: 10px; padding: 10px 12px; margin: 10px 0; font-size: 13px; }
 .table.dns-log td { padding-top: 6px; padding-bottom: 6px; font-size: 13px; }
 @media (max-width: 700px) { .dns-cols { grid-template-columns: 1fr; } }
+
+/* UniFi device cards and detail */
+.dev .grow { min-width: 0; }
+.dev-facts { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12.5px; margin-top: 6px; }
+.dev-facts + .dev-facts { margin-top: 3px; }
+.port-grid { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
+.port { position: relative; width: 38px; height: 32px; border-radius: 6px; display: grid; place-items: center; font-size: 12px;
+  font-weight: 600; border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); }
+.port.on { background: color-mix(in srgb, var(--up) 22%, var(--surface)); border-color: color-mix(in srgb, var(--up) 50%, var(--border)); color: var(--text); }
+.port.slow { background: color-mix(in srgb, var(--warn) 22%, var(--surface)); border-color: color-mix(in srgb, var(--warn) 50%, var(--border)); color: var(--text); }
+.port i, .port b { position: absolute; font-size: 9px; font-style: normal; line-height: 1; }
+.port i { top: 2px; right: 3px; }
+.port b { bottom: 2px; right: 3px; }
+.legend i.port-key { width: 10px; height: 10px; border-radius: 3px; border: 1px solid var(--border); }
+.legend i.port-key.on { background: color-mix(in srgb, var(--up) 40%, var(--surface)); }
+.legend i.port-key.slow { background: color-mix(in srgb, var(--warn) 40%, var(--surface)); }
+.legend i.port-key.off { background: var(--surface-2); }
+.legend { flex-wrap: wrap; }
+.dev-grid { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.dev { align-items: flex-start; }
+.dev > .dot { margin-top: 5px; }
